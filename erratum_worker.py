@@ -109,7 +109,9 @@ def main():
     if args.command=="prepare":
         prepare(config,provenance)
         return 0
-    return work(config,provenance)
+    from neutrinomass.database.validated_reuse import approved_reuse
+    with approved_reuse(config.get("reuse_manifest"), source_commit=provenance["source_commit"]):
+        return work(config,provenance)
 
 
 if __name__=="__main__":

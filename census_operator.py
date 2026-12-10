@@ -51,6 +51,7 @@ def main():
     parser.add_argument("--colour",type=int)
     parser.add_argument("--assignment-size",type=int,default=256)
     parser.add_argument("--resume",action="store_true")
+    parser.add_argument("--reuse-manifest",type=Path,help="Certified complete stages from prior producers")
     parser.add_argument("--time-budget",type=float,default=5400,help="Seconds before a saved continuation (exit 75)")
     parser.add_argument("--scratch",type=Path)
     parser.add_argument("--allow-dirty",action="store_true")
@@ -62,7 +63,10 @@ def main():
     budget=WorkBudget(args.time_budget,fault_after=args.fault_after)
     budget.scratch_root=args.scratch
     try:
-        with budget.signals():
+        from neutrinomass.database.validated_reuse import approved_reuse
+        from neutrinomass.database.provenance import runtime_provenance
+        source_commit=runtime_provenance(allow_dirty=args.allow_dirty)["source_commit"]
+        with budget.signals(), approved_reuse(args.reuse_manifest, source_commit=source_commit):
             selected=[args.unit]
             selection_requested=any(value is not None for value in (args.topology,args.assignment_stop,args.producer,args.placement,args.colour)) or args.assignment_start != 0
             if selection_requested:

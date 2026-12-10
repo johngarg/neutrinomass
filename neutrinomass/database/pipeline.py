@@ -11,6 +11,7 @@ import time
 
 from neutrinomass.database.checkpoints import CheckpointStore, WorkBudget, digest_file, atomic_json
 from neutrinomass.database.planning import generation_plan
+from neutrinomass.database.validated_reuse import reference as reuse_reference
 from neutrinomass.database.stages import (
     generate_unit,map_records,output_paths,decode_record,amplitude_record,historical_transform,
 )
@@ -242,7 +243,8 @@ def run_operator(operator_name,historical_path,output_dir,contract,*,budget=None
                 democratic_models=reference(store.directory/model_artifact["path"]),
                 historical_classes=reference(historical_exact),historical_coverage=reference(artifact_path(root/"coverage",coverage)),
                 global_lagrangians=reference(artifact_path(root/"global-lagrangians",global_classes))),
-            stage_manifest=dict(plan=reference(plan_path),generation_units=len(plan),
+            stage_manifest=dict(reuse_manifest=reuse_reference(),
+                plan=reference(plan_path),generation_units=len(plan),
                 topologies=sorted({u["topology"] for u in plan}),contract=contract))
         path=store.directory/".report.json"
         atomic_json(path,report)

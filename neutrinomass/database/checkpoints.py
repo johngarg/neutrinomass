@@ -177,9 +177,13 @@ class CheckpointStore:
             fcntl.flock(self.lock, fcntl.LOCK_SH if self.read_only else fcntl.LOCK_EX | fcntl.LOCK_NB)
             if manifest.exists():
                 state = json.loads(manifest.read_text())
-                if state.get("schema_version") != SCHEMA_VERSION or state.get("contract") != self.contract:
-                    raise ValueError("Incompatible checkpoint contract")
-                if state.get("contract_sha256") != identity_hash(self.contract):
+                if state.get("schema_version") != SCHEMA_VERSION:
+                    raise ValueError("Incompatible checkpoint schema")
+                if state.get("contract") != self.contract:
+                    from neutrinomass.database.validated_reuse import approve_checkpoint
+                    if not approve_checkpoint(self.directory, self.contract, state):
+                        raise ValueError("Incompatible checkpoint contract")
+                if state.get("contract_sha256") != identity_hash(state["contract"]):
                     raise ValueError("Damaged checkpoint identity")
                 for artifact in state.get("artifacts", {}).values():
                     self.verify(artifact)
