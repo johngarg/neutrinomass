@@ -65,7 +65,7 @@ class CampaignLedger:
             if self.charged(state)+amount > state["limit_core_seconds"]:
                 raise CampaignBudgetError("Campaign allocation would exceed 3000 core-hours")
             if phase == "validation" and self.charged(state,"validation")+amount > state["pilot_limit_core_seconds"]:
-                raise CampaignBudgetError("Initial validation allocation would exceed 200 core-hours")
+                raise CampaignBudgetError(f"Validation allocation would exceed {state['pilot_limit_core_seconds']/3600:g} core-hours")
             retries=0
             if retry_of is not None:
                 old=state["jobs"][retry_of]

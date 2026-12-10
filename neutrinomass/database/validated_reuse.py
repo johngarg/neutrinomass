@@ -37,6 +37,9 @@ def approved_reuse(path, *, source_commit):
             or certificate['target_source_commit'] != source_commit
             or certificate['approved_entries_sha256'] != identity_hash(entries)):
         raise ValueError('REUSE_SCIENTIFIC_APPROVAL_MISSING')
+    approval = json.loads(verified(certificate['scientific_approval']).read_text())
+    if approval.get('passed') is not True or approval.get('target_source_commit') != source_commit:
+        raise ValueError('REUSE_SCIENTIFIC_APPROVAL_MISSING')
     if any(entry.get('reason') not in REASONS for entry in entries.values()):
         raise ValueError('REUSE_UNSUPPORTED_APPROVAL')
     token = _active.set(dict(manifest=manifest, reference=dict(path=str(path), sha256=digest_file(path))))

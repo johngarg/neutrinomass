@@ -14,7 +14,8 @@ def fixture(tmp_path,complete=True):
     shutil.copytree(old,new)
     ref={'path':str(old/'checkpoint.json'),'sha256':digest_file(old/'checkpoint.json')}
     entries={str(new.resolve()):dict(checkpoint=ref,target_contract=target,original_source_commit='old',reason='EXACT_REPLAY')}
-    cert=tmp_path/'certificate.json';atomic_json(cert,dict(passed=True,target_source_commit='new',approved_entries_sha256=identity_hash(entries)))
+    approval=tmp_path/'scientific-approval.json';atomic_json(approval,dict(passed=True,target_source_commit='new'))
+    cert=tmp_path/'certificate.json';atomic_json(cert,dict(passed=True,target_source_commit='new',approved_entries_sha256=identity_hash(entries),scientific_approval=dict(path=str(approval),sha256=digest_file(approval))))
     manifest=tmp_path/'reuse.json';atomic_json(manifest,dict(schema_version=1,target_source_commit='new',certificate=dict(path=str(cert),sha256=digest_file(cert)),entries=entries))
     return old,new,target,manifest,a
 
@@ -68,3 +69,10 @@ def test_parallel_reuse_readers_cannot_publish(tmp_path):
         with CheckpointStore(new,target) as a,CheckpointStore(new,target) as b:
             assert a.state==b.state
             with pytest.raises(ValueError,match='immutable'):b.publish_lines(['new'])
+
+
+def test_scientific_evidence_is_still_required_at_use_time(tmp_path):
+    _,_,_,manifest,_=fixture(tmp_path)
+    (tmp_path/'scientific-approval.json').write_text('{}')
+    with pytest.raises(ValueError,match='REFERENCE_CHANGED'):
+        with approved_reuse(manifest,source_commit='new'):pass
