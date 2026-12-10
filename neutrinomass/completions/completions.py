@@ -471,11 +471,11 @@ def is_vector_fermion_contraction(fields: Tuple[IndexedField]) -> bool:
     return len(undotted) == 1 and len(dotted) == 1
 
 
-def differentiate_indexed_fermion(field: IndexedField) -> IndexedField:
+def differentiate_indexed_fermion(field: IndexedField, *, avoid=()) -> IndexedField:
     """Act a slashed derivative on ``field`` while preserving its gauge indices."""
 
     derivative = D(field.field, allowed_lor_dyn(field))
-    fresh = derivative.fresh_indices()
+    fresh = derivative.fresh_indices(avoid=tuple(avoid) + Index.indices_in(field))
     undotted, dotted, _, _, _ = fresh.indices_by_type.values()
     indices = (*undotted, *dotted, *field.gauge_indices)
     return derivative(" ".join(str(i) for i in indices))
@@ -541,12 +541,22 @@ UNREDUCED_SECOND_DERIVATIVE_IBP_RELATION = (
 _MOMENTUM_FIELD_LABEL = "Pmomentum"
 
 
+def _fresh_momentum_fields(fields, expression):
+    reserved = list(Index.indices_in(expression))
+    result = []
+    for field in fields:
+        indexed = field.fresh_indices(avoid=reserved)
+        reserved.extend(indexed.indices)
+        result.append(indexed)
+    return tuple(result)
+
+
 def _stripped_occurrence_key(field):
     if not field.derivs:
         return lorentz_field_key(field)
     stripped_field = field.strip_derivs()
     undotted, dotted, _, _, _ = (
-        stripped_field.fresh_indices().indices_by_type.values()
+        stripped_field.fresh_indices(avoid=Index.indices_in(field)).indices_by_type.values()
     )
     indices = (*undotted, *dotted, *field.gauge_indices)
     stripped = stripped_field(" ".join(map(str, indices)))
@@ -758,7 +768,7 @@ class HistoricalDerivativeBasis:
         )
         ambient_operator = Operator(
             *stripped_operator.operator.tensors,
-            momentum_field.fresh_indices(),
+            momentum_field.fresh_indices(avoid=Index.indices_in(stripped_operator.operator)),
         )
         _, ambient_port_counts = lorentz_field_port_layout(ambient_operator)
         ambient_basis = LorentzBasis.from_port_counts(ambient_port_counts)
@@ -880,7 +890,7 @@ class HistoricalDerivativeBasis:
             if not free_index.is_up:
                 momentum_indices.append(-free_index)
                 continue
-            fresh = Index.fresh(short_type)
+            fresh = Index.fresh(short_type, avoid=Index.indices_in(explicit))
             momentum_indices.append(fresh)
             closing_epsilons.append(eps(f"{-free_index} {-fresh}"))
         momentum = self.momentum_field(" ".join(map(str, momentum_indices)))
@@ -968,7 +978,7 @@ def _derivative_irrep_dynkins(field):
 
 
 def _indexed_stripped_occurrence(field, gauge_indices):
-    undotted, dotted, _, _, _ = field.fresh_indices().indices_by_type.values()
+    undotted, dotted, _, _, _ = field.fresh_indices(avoid=Index.indices_in(gauge_indices)).indices_by_type.values()
     lorentz = " ".join(map(str, (*undotted, *dotted)))
     indexed = field(
         " ".join(part for part in (lorentz, gauge_indices) if part)
@@ -1104,7 +1114,7 @@ class UnreducedSecondDerivativeBasis:
         )
         ambient_operator = Operator(
             *stripped_operator.operator.tensors,
-            *(momentum.fresh_indices() for momentum in momentum_fields),
+            *_fresh_momentum_fields(momentum_fields, stripped_operator.operator),
         )
         _, ambient_port_counts = lorentz_field_port_layout(ambient_operator)
         ambient_dimension = LorentzBasis.from_port_counts(
@@ -1260,9 +1270,7 @@ class UnreducedSecondDerivativeBasis:
         return self.project_local(operator)
 
     def _closed_momentum_square(self, explicit):
-        momenta = tuple(
-            momentum.fresh_indices() for momentum in self.momentum_fields
-        )
+        momenta = _fresh_momentum_fields(self.momentum_fields, explicit)
         closing_epsilons = []
         for short_type in LORENTZ_TYPES:
             ports = [
@@ -1381,7 +1389,7 @@ def derivative_route_alternatives(fields):
         if numerator in selected_numerators:
             continue
 
-        differentiated = differentiate_indexed_fermion(candidate)
+        differentiated = differentiate_indexed_fermion(candidate, avoid=Index.indices_in(fields))
         routed_fields = tuple(
             differentiated if field is candidate else field for field in fields
         )
@@ -2302,7 +2310,7 @@ def restore_routed_derivative_operator(
         if not free_index.is_up:
             derivative_indices.append(-free_index)
             continue
-        fresh = Index.fresh(short_type)
+        fresh = Index.fresh(short_type, avoid=Index.indices_in(explicit))
         derivative_indices.append(fresh)
         restoring_epsilons.append(eps(f"{-free_index} {-fresh}"))
 
@@ -2788,8 +2796,10 @@ def construct_operator(
 ) -> Operator:
     """Helper function to construct operator."""
     tensors = []
+    reserved = list(Index.indices_in(epsilons, *(indices for _, indices in fields)))
     for field, index_string in fields:
-        u, d, _, _, _ = field.fresh_indices().indices_by_type.values()
+        u, d, _, _, _ = field.fresh_indices(avoid=reserved).indices_by_type.values()
+        reserved.extend(u + d)
         lor_idx_str = " ".join(str(i) for i in u + d)
         tensors.append(field(lor_idx_str + " " + index_string))
 
@@ -3185,7 +3195,7 @@ def derivative_placement_combinations(op: EffectiveOperator):
             continue
 
         undotted, dotted, _, _, _ = (
-            target_field.fresh_indices().indices_by_type.values()
+            target_field.fresh_indices(avoid=Index.indices_in(target_indices)).indices_by_type.values()
         )
         lorentz_indices = " ".join(map(str, (*undotted, *dotted)))
         original = target_field(

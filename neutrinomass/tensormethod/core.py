@@ -166,22 +166,46 @@ class Index(tensor.TensorIndex):
         return {v: k for k, v in cls.get_index_types().items()}
 
     @classmethod
-    def fresh(cls, type_) -> "Index":
-        """Return a fresh, unused index by mutating a global counter internal to sympy's
-        tensor module.
-
-        """
-        idx = cls(tensor.TensorIndex(True, cls.get_tensor_index_types()[type_]))
-        label = idx.label.replace("i", type_)
-        return cls(label)
+    def indices_in(cls, *expressions):
+        """Collect all indices, including contracted pairs, from tensor expressions."""
+        indices = []
+        for expression in expressions:
+            if isinstance(expression, tensor.TensorIndex):
+                indices.append(expression)
+            elif isinstance(expression, str):
+                indices.extend(cls(label) for label in expression.split())
+            elif hasattr(expression, "tensors"):
+                indices.extend(cls.indices_in(*expression.tensors))
+            elif hasattr(expression, "indices"):
+                indices.extend(expression.indices)
+            elif isinstance(expression, (tuple, list)):
+                indices.extend(cls.indices_in(*expression))
+        return tuple(indices)
 
     @classmethod
-    def fresh_indices(cls, dynkin_str) -> str:
+    def fresh(cls, type_, *, avoid=()) -> "Index":
+        """Allocate a name absent from ``avoid``, regardless of index variance.
+
+        SymPy's counter does not know about indices loaded from saved operators.
+        Callers joining existing expressions must supply their complete context.
+        """
+        occupied = {(i.tensor_index_type, i.name) for i in avoid}
+        while True:
+            idx = cls(tensor.TensorIndex(True, cls.get_tensor_index_types()[type_]))
+            fresh = cls(idx.label.replace("i", type_))
+            if (fresh.tensor_index_type, fresh.name) not in occupied:
+                return fresh
+
+    @classmethod
+    def fresh_indices(cls, dynkin_str, *, avoid=()) -> str:
         """Returns a string of fresh index names matching ``dynkin_str``"""
         out = []
+        reserved = list(avoid)
         for (raised, type_), number in zip(cls.get_dynkin_labels(), dynkin_str):
             for _ in range(int(number)):
-                idx = Index.fresh(type_) if raised else -Index.fresh(type_)
+                fresh = cls.fresh(type_, avoid=reserved)
+                reserved.append(fresh)
+                idx = fresh if raised else -fresh
                 out.append(idx)
         return " ".join(i.__repr__() for i in out)
 
@@ -554,9 +578,10 @@ class Field:
     def pprint(self) -> None:
         print(repr_tree(self.walked()))
 
-    def fresh_indices(self) -> "IndexedField":
+    def fresh_indices(self, *, avoid=()) -> "IndexedField":
         # fresh_indices = " ".join(i for i in self.get_fresh_indices(store))
-        fresh_indices = Index.fresh_indices(self.dynkin)
+        reserved = tuple(avoid) + Index.indices_in(self)
+        fresh_indices = Index.fresh_indices(self.dynkin, avoid=reserved)
         label = (
             self.label_with_dagger if not isinstance(self, IndexedField) else self.label
         )
@@ -564,7 +589,7 @@ class Field:
         g = ""
         if self.nf > 1:
             g += " "
-            g += str(Index.fresh("g"))
+            g += str(Index.fresh("g", avoid=reserved + Index.indices_in(fresh_indices)))
 
         return IndexedField(
             label=label,

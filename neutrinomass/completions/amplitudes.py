@@ -225,11 +225,12 @@ def external_leg_provenance(completion):
     return provenance
 
 
-def _freshened_tensors(term):
+def _freshened_tensors(term, *, avoid=()):
     """Freshen term-local dummy indices before multiplying UV vertices."""
 
     replacements = []
     seen = set()
+    reserved = list(avoid) + list(Index.indices_in(term))
     for tensor in term.tensors:
         for index in tensor.indices:
             if index.index_type == "Generation":
@@ -239,7 +240,8 @@ def _freshened_tensors(term):
             if key in seen:
                 continue
             seen.add(key)
-            fresh = Index.fresh(Index.get_index_labels()[positive.index_type])
+            fresh = Index.fresh(Index.get_index_labels()[positive.index_type], avoid=reserved)
+            reserved.append(fresh)
             replacements.extend(((positive, fresh), (-positive, -fresh)))
     return tuple(tensor.fun_eval(*replacements) for tensor in term.tensors)
 
@@ -457,8 +459,10 @@ def induced_amplitude_operator(completion, derivative_degrees=None):
         leaf.node: leaf for leaf in partition_leaves(completion.partition)
     }
 
+    reserved = list(Index.indices_in(*completion.terms, *(leaf.field for leaf in leaves_by_node.values())))
     for term_index, term in enumerate(completion.terms):
-        freshened = _freshened_tensors(term)
+        freshened = _freshened_tensors(term, avoid=reserved)
+        reserved.extend(Index.indices_in(freshened))
         for tensor_index, (original, tensor) in enumerate(
             zip(term.tensors, freshened)
         ):

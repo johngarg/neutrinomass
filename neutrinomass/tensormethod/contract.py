@@ -77,7 +77,7 @@ def colour_singlets(operators: List[Operator], overcomplete=False):
             a, b = deltas
             upa, downa = a.indices
             upb, downb = b.indices
-            dummy = Index.fresh("c")
+            dummy = Index.fresh("c", avoid=Index.indices_in(op, deltas))
             up_index_str = " ".join(str(i) for i in (upa, upb, dummy))
             down_index_str = " ".join(str(i) for i in (downa, downb, -dummy))
             up_epsilon = eps(up_index_str)
@@ -189,9 +189,9 @@ def contract_su2(left: Contractable, right: Contractable, out: str, ignore=[]):
     """
     # make indexed objects
     if not isinstance(left, (IndexedField, Operator)):
-        left = left.fresh_indices()
+        left = left.fresh_indices(avoid=Index.indices_in(right))
     if not isinstance(right, (IndexedField, Operator)):
-        right = right.fresh_indices()
+        right = right.fresh_indices(avoid=Index.indices_in(left))
 
     epsilons = []
     for i in ["u", "d", "i"]:
