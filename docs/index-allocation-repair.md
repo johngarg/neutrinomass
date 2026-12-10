@@ -95,3 +95,30 @@ stages are not imported. Summaries and publication run under the repaired
 producer and reports reference the reuse manifest. No scientific submission
 block is cleared until complete 52a, repaired controls, two-seed regression,
 artifact audit and the renewed 71p gate have passed.
+
+## Repair acceptance and restart
+
+The scientific producer is frozen independently from the acceptance driver.
+`validate_index_repair.py` checks complete local and Spartan JUnit evidence for
+both seeds, fresh controls against the old controls, all 630 generation ranges
+of 52a under both seeds, exact ordered raw/class comparisons, the 476 saved old
+52a generation units, recovery replicas and measured resource headroom. The
+source bridge to the fresh 52a producer compares actual scientific module
+bytes; only the reviewed reuse and admission hooks may differ.
+
+The old 71p gate is renewed only after the repair acceptance certificate exists.
+Every copied stage is checked through its explicit reuse approval. All required
+unit checkpoints and assignments, all 264 topologies, all 758,208 generated
+records, complete historical accounting and unchanged scientific reports are
+required. Every old/new published artifact must be byte-identical. The old
+recovery evidence is revalidated with its original producer; the new 52a fault
+replicas separately exercise the repaired producer. The renewed gate is written
+without changing the campaign ledger or clearing a submission block.
+
+`import_reused_queue.py` imports only complete non-derivative generation,
+decoding and local-reduction triples into a fresh queue. It calls the same
+contract checks as the native pipeline and retains an explicit reuse-manifest
+reference in each queue result. Partial stages remain pending. Finalisation is
+always runnable, and new publication is required under the new producer. The
+import has its own sealed progress checkpoint and rejects changes to the plan,
+config, approval, existing results or work already owned by a worker.

@@ -210,7 +210,7 @@ def substitution_compatibility_gate(data,producer,*,operator="71p"):
             require(store.state["complete"],"GATE_SUBSTITUTION_COPIED_STAGE_INCOMPLETE")
 
 
-def recovery_gate(directories,producer):
+def recovery_gate(directories,producer,*,operator="71p"):
     found={};references=[]
     for directory in directories:
         path=Path(directory)/"recovery-evidence.json"
@@ -231,7 +231,7 @@ def recovery_gate(directories,producer):
                     require(not original["complete"] and original["progress"]==reference["progress"],
                             "GATE_FAULT_CHECKPOINT_NOT_PARTIAL")
                     require(original["contract"]["source_commit"]==producer,"GATE_FAULT_PRODUCER_MISMATCH")
-                    require(original["contract"].get("operator")=="71p","GATE_FAULT_OPERATOR_MISMATCH")
+                    require(original["contract"].get("operator")==operator,"GATE_FAULT_OPERATOR_MISMATCH")
                     if kind=="reduction":
                         pending=original["progress"].get("pending")
                         require(pending and pending["cursor"][1]>=0
@@ -250,7 +250,7 @@ def recovery_gate(directories,producer):
             require(data["scientific_report_agreement"] and data["ordered_exact_classes"],"GATE_SUBSTITUTED_RESULT_DIFFERS")
             for key in ("original_report","substituted_report"):
                 report=json.loads(verify_reference(data[key]).read_text())
-                require(report["operator"]=="71p" and report["source_commit"]==producer,
+                require(report["operator"]==operator and report["source_commit"]==producer,
                         "GATE_SUBSTITUTION_OPERATOR_MISMATCH")
                 require(data["ordered_exact_classes"]["exact_classes"]==report["exact_classes"]["all"]
                         and data["ordered_exact_classes"]["global_lagrangians"]==report["global_lagrangians"],
@@ -259,7 +259,7 @@ def recovery_gate(directories,producer):
                 verify_reference(report["stage_manifest"]["plan"])
             require(data.get("method") in {"byte-identical-input-reuse","full-downstream-recomputation"},
                     "GATE_SUBSTITUTION_METHOD_UNSPECIFIED")
-            if data["method"]=="byte-identical-input-reuse":substitution_compatibility_gate(data,producer)
+            if data["method"]=="byte-identical-input-reuse":substitution_compatibility_gate(data,producer,operator=operator)
         found[kind]=data
         references.append(dict(path=str(path),sha256=digest_file(path)))
     require(set(found)=={"generation","reduction","coverage","substitution"},"GATE_RECOVERY_EVIDENCE_INCOMPLETE")
