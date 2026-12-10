@@ -55,13 +55,41 @@ def test_production_execution_plan_requires_intact_gate_and_exact_inventory(tmp_
         prepare(config,{}, {},tmp_path/"out",{})
 
 
-def test_sealing_requires_completed_queue_publication_not_merely_a_report(tmp_path):
+@pytest.mark.parametrize('action',['recompute','resume'])
+def test_sealing_requires_completed_queue_publication_not_merely_a_report(tmp_path,action):
     gate=tmp_path/"gate.json";atomic_json(gate,dict(passed=True,producer_commit="tested"))
     ledger=tmp_path/"ledger.json";atomic_json(ledger,dict(production_gate=reference(gate)))
     report=tmp_path/"report.json";atomic_json(report,{})
     execution=tmp_path/"execution.json"
     atomic_json(execution,dict(production_config=dict(ledger=str(ledger),source_commit="tested",queue=str(tmp_path/"queue.sqlite3")),
-        entries={"1":{"0":dict(action="recompute",report_path=str(report))}}))
+        entries={"1":{"0":dict(action=action,report_path=str(report))}}))
     with pytest.raises(ValueError,match="OWNING_QUEUE"):
         seal(execution,tmp_path/"final.json")
     assert not (tmp_path/"final.json").exists()
+
+
+def test_execution_retains_scoped_stage_reuse_and_starts_with_one_worker(tmp_path):
+    from neutrinomass.database.checkpoints import CheckpointStore
+    from neutrinomass.database.planning import generation_plan
+    from scripts.prepare_index_reuse import prepare as prepare_reuse
+    historical=Path(__file__).parent/'tests/fixtures/historical';old=tmp_path/'old';destination=tmp_path/'production'
+    contract=dict(operator='1',source_commit='old',hash_seed='0')
+    atomic_json(old/'plan.json',dict(contract=contract,units=generation_plan('1')))
+    stage=old/'units/00000000/generation'
+    with CheckpointStore(stage,dict(contract,algorithm='generation-v1')) as store:
+        store.save({},complete=True)
+    approval=tmp_path/'approval.json';atomic_json(approval,dict(passed=True,target_source_commit='tested',assignment_size=256,
+        operators=[dict(root=str(old),operator='1',seed=0,reason='EXACT_REPLAY',plan=reference(old/'plan.json'),stages={'units/00000000/generation':reference(stage/'checkpoint.json')})]))
+    manifest=prepare_reuse(reference(approval),destination,dict(source_commit='tested'))
+    gate=tmp_path/'gate.json';atomic_json(gate,dict(passed=True,producer_commit='tested'))
+    ledger=tmp_path/'ledger.json';atomic_json(ledger,dict(production_gate=reference(gate)))
+    config=tmp_path/'config.json';atomic_json(config,dict(source_commit='tested',ledger=str(ledger),root=str(destination),historical=str(historical)))
+    baseline=tmp_path/'baseline.json';atomic_json(baseline,dict(passed=True,inputs={'1':reference(historical/'op_1.dat')}))
+    models=tmp_path/'models.jsonl';models.write_text('baseline\n')
+    path=prepare(config,reference(baseline),reference(models),destination,{},expected={'1'},reused=set(),
+        stage_reuse=reference(manifest['path']),worker_limit=1)
+    result=json.loads(path.read_text())
+    assert result['entries']['1']['0']['action']=='resume' and result['entries']['1']['1']['action']=='recompute'
+    assert result['production_config']['worker_limit']==1
+    assert result['production_config']['reuse_manifest']==manifest['path']
+    assert result['production_config']['operators']==['1']

@@ -122,3 +122,11 @@ reference in each queue result. Partial stages remain pending. Finalisation is
 always runnable, and new publication is required under the new producer. The
 import has its own sealed progress checkpoint and rejects changes to the plan,
 config, approval, existing results or work already owned by a worker.
+
+The repair driver can submit validation while preserving one explicitly
+recorded original submission block. It cannot use that exception for production,
+and a different failure stops the sequence. Its immutable action specifications,
+Slurm accounting, retry cap, no-progress detection and budget reservations use
+the same campaign controller as production. The new execution manifest starts
+with one worker, records partial stage reuse as `resume`, and still requires an
+owning queue worker to publish each final operator report before sealing.

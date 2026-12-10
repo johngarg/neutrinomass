@@ -70,6 +70,22 @@ def test_chain_will_not_resubmit_an_ambiguous_unbound_reservation(tmp_path):
     assert len(ledger.summary()["jobs"])==1
 
 
+def test_repair_validation_can_preserve_only_the_exact_original_block(tmp_path,monkeypatch):
+    ledger,pilot,chain,spec=setup(tmp_path);block=dict(work_id='original-failed-unit',code='scientific')
+    with ledger.transaction() as state:state['submission_block']=block
+    monkeypatch.setattr(chain_driver.subprocess,'run',lambda *a,**k:SimpleNamespace(returncode=0,stdout='10\n',stderr=''))
+    with pytest.raises(ValueError,match='SUBMISSION_BLOCKED'):chain_driver.external(ledger,pilot,chain,'test',spec)
+    chain['repair_submission_block']=block
+    assert chain_driver.external(ledger,pilot,chain,'test',spec)=='running'
+    assert ledger.summary()['submission_block']==block
+    ledger.finished('test-chain/test/0000',elapsed_seconds=1,allocated_cpus=1,status='CONTINUED')
+    assert chain_driver.external(ledger,pilot,chain,'test',spec)=='running'
+    with pytest.raises(ValueError,match='SUBMISSION_BLOCKED'):
+        chain_driver.external(ledger,pilot,chain,'production',dict(spec,phase='production'))
+    with ledger.transaction() as state:state['submission_block']=dict(work_id='new-failure')
+    with pytest.raises(ValueError,match='SUBMISSION_BLOCKED'):chain_driver.external(ledger,pilot,chain,'another-test',spec)
+
+
 @pytest.mark.parametrize('gate_override',[False,True])
 def test_active_production_allocations_do_not_block_their_own_accounting_tick(tmp_path,monkeypatch,gate_override):
     ledger,pilot,chain,spec=setup(tmp_path)

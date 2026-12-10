@@ -64,7 +64,7 @@ def external(ledger,pilot_path,chain,stage,spec):
                     job.update(continuation_signature=signature,no_progress=repeated)
                 if job["no_progress"]>=2:
                     state["submission_block"]=dict(work_id=old_id,code="CHAIN_REPEATED_NO_PROGRESS")
-            if ledger.summary().get("submission_block"):raise ValueError("CHAIN_REPEATED_NO_PROGRESS")
+            if ledger.summary()['jobs'][old_id].get('no_progress',0)>=2:raise ValueError("CHAIN_REPEATED_NO_PROGRESS")
         else:raise ValueError("CHAIN_FAILED_UNIT_REQUIRES_DIAGNOSIS")
     else:retry_of=None
     work_id=f"{chain['id']}/{stage}/{len(jobs):04d}"
@@ -72,7 +72,9 @@ def external(ledger,pilot_path,chain,stage,spec):
     # Slurm job binding form one short serialized submission operation.
     with pilot_path.with_suffix(".controller.lock").open("a+") as lock:
         fcntl.flock(lock,fcntl.LOCK_EX)
-        if ledger.summary().get("submission_block"):raise ValueError("CHAIN_SUBMISSION_BLOCKED")
+        block=ledger.summary().get('submission_block')
+        if block and not (spec['phase']=='validation' and chain.get('repair_submission_block')==block):
+            raise ValueError("CHAIN_SUBMISSION_BLOCKED")
         try:ledger.reserve(work_id,phase=spec["phase"],retry_of=retry_of)
         except CampaignBudgetError as error:
             if str(error)=="Four-worker concurrency limit":return "awaiting-slot"

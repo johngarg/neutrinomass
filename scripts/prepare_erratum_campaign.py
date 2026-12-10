@@ -80,7 +80,8 @@ def verify_reuse(report_path,operator,seed,producer,historical_hash,validator,ga
                 justification="Same tested producer, pinned environment, historical input and complete scientific gate evidence.")
 
 
-def prepare(config_path,baseline,baseline_models,destination,validator,*,expected=None,reused=None):
+def prepare(config_path,baseline,baseline_models,destination,validator,*,expected=None,reused=None,
+            stage_reuse=None,worker_limit=4):
     config=json.loads(Path(config_path).read_text());destination=Path(destination).resolve()
     gate_ref,gate=gate_reference(config)
     baseline_path=verify(baseline);verify(baseline_models)
@@ -91,6 +92,18 @@ def prepare(config_path,baseline,baseline_models,destination,validator,*,expecte
     reused={"1","D3","D5b","D20","71p"} if reused is None else set(reused)
     if not reused<=inventory:raise ValueError("EXECUTION_REUSE_OUTSIDE_INVENTORY")
     producer=config["source_commit"];pilot=Path(config["root"])
+    if type(worker_limit) is not int or not 1<=worker_limit<=4:raise ValueError("EXECUTION_WORKER_LIMIT_INVALID")
+    retained=set()
+    if stage_reuse is not None:
+        from neutrinomass.database.validated_reuse import approved_reuse
+        reuse_path=verify(stage_reuse)
+        with approved_reuse(reuse_path,source_commit=producer):
+            manifest=json.loads(reuse_path.read_text())
+        for target in manifest['entries']:
+            relative=Path(target).relative_to(destination)
+            if len(relative.parts)<3 or relative.parts[0] not in {'seed-0','seed-1'}:
+                raise ValueError('EXECUTION_REUSE_DESTINATION_CHANGED')
+            retained.add((relative.parts[1],relative.parts[0].split('-')[1]))
     entries={};reuse={};hashes={}
     for operator in sorted(inventory):
         path=Path(config["historical"])/f"op_{operator}.dat"
@@ -108,9 +121,13 @@ def prepare(config_path,baseline,baseline_models,destination,validator,*,expecte
                 entries[operator][str(seed)]=dict(action="recompute",stages=STAGES,
                     report_path=str(destination/f"seed-{seed}"/operator/"report.json"),
                     reason="No compatible complete stage data established in the historical reuse inventory.")
+                if (operator,str(seed)) in retained:
+                    entries[operator][str(seed)].update(action='resume',stage_reuse=stage_reuse,
+                        reason='Certified complete stages retain their original producer; incomplete stages and publication run under the tested producer.')
     production=dict(config,campaign_id="census-"+producer[:7],root=str(destination),
         queue=str(destination/"queue.sqlite3"),phase="production",seeds=[0,1],
-        operators=sorted(inventory-reused),historical_hashes=hashes,worker_limit=4)
+        operators=sorted(inventory-reused),historical_hashes=hashes,worker_limit=worker_limit)
+    if stage_reuse is not None:production['reuse_manifest']=str(reuse_path)
     execution=dict(schema_version=1,producer_commit=producer,validator=validator,gate=gate_ref,
         scalar_fermion_only=True,operator_count=len(inventory),seeds=[0,1],entries=entries,
         historical_hashes=hashes,baseline=baseline,baseline_models=baseline_models,
@@ -143,7 +160,7 @@ def seal(execution_path,output):
         entries[operator]={}
         for seed,entry in seeds.items():
             ref=entry["report"] if entry["action"]=="reuse" else reference(entry["report_path"])
-            if entry["action"]=="recompute":
+            if entry["action"] in {"recompute","resume"}:
                 with queue.connection() as db:
                     unit=db.execute("SELECT status,result FROM units WHERE id=?",(f"{operator}/seed-{seed}/finalise",)).fetchone()
                 if (unit is None or unit["status"]!="complete"
