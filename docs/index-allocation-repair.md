@@ -130,3 +130,45 @@ Slurm accounting, retry cap, no-progress detection and budget reservations use
 the same campaign controller as production. The new execution manifest starts
 with one worker, records partial stage reuse as `resume`, and still requires an
 owning queue worker to publish each final operator report before sealing.
+
+`prepare_index_campaign.py` selects audited non-derivative stages from the old
+census and pilot, plus the accepted fresh controls and complete 52a runs. Its
+approval binds each historical input and accepted report. Preparation checkpoints
+between stages and can safely repeat verification after interruption. It does
+not copy partial stages, summary checkpoints or publication checkpoints.
+
+`index_repair_actions.py` binds the now-complete evidence into immutable action
+specifications. The validation sequence is acceptance, stage preparation,
+independent 71p republication under both seeds, renewed gate, and admission.
+`admit_index_campaign.py` atomically archives the original submission block and
+replaces the old gate only if that exact block remains unchanged, all old
+production allocations are reconciled, and both budgets remain within their
+limits. Repeated admission is idempotent; a new failure cannot be cleared by it.
+
+After admission, execution preparation creates a fresh full-inventory queue,
+imports verified complete units, and publishes the controller configuration.
+`run_repaired_campaign.py` starts at one worker. Only a completed worker with new
+published work and verified resource headroom permits expansion to four. It
+monitors both seeds, explicitly seals the finished execution manifest, runs the
+resumable finaliser and global model comparison, and records final accounting.
+Any scientific failure, incompatible artifact or exhausted allocation stops
+submission. No old failed queue is reset or reused as the new execution queue.
+
+The driver and scientific producer may be different clean Git commits. Workers
+always import the frozen producer through the recorded `PYTHONPATH`; companion
+validators are loaded from their recorded driver paths. Full scientific tests
+validate the producer, and both-seed orchestration tests validate the final
+driver. Hash-bound settings and action specifications record the distinction.
+For a deployed sequence, run the following metadata commands after loading
+`GCCcore/11.3.0` and `Python/3.11.3` and setting `PYTHONPATH` to its driver checkout:
+
+```sh
+python scripts/run_index_repair.py /persistent/repair/validation-sequence/config.json
+python scripts/run_repaired_campaign.py /persistent/repair/production-controller/config.json
+```
+
+The second command requires completed admission and import; the deployment
+wrapper runs it only after successful completion of the first. All scientific
+actions are submitted to Slurm with the shared reservation ledger. Validation
+uses the explicitly approved 225-core-hour ceiling; the complete campaign,
+including failed attempts and finalisation, remains capped at 3,000 core-hours.

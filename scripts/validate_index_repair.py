@@ -6,6 +6,7 @@ validator records its own hash separately from the scientific producer.
 import argparse
 import json
 import os
+import subprocess
 from pathlib import Path
 from xml.etree import ElementTree
 
@@ -162,6 +163,12 @@ def accept_repair(spec,budget):
         require(len(refs)==2 and {check_tests(ref,producer=producer,host=host) for ref in refs}=={'0','1'},
                 'REPAIR_TEST_SEEDS_INCOMPLETE')
         evidence.extend(refs)
+    driver_root=Path(__file__).resolve().parents[1]
+    driver_commit=subprocess.check_output(['git','rev-parse','HEAD'],cwd=driver_root,text=True).strip()
+    refs=spec['orchestration_tests']
+    require(len(refs)==2 and {check_tests(ref,producer=driver_commit,host='spartan',minimum=44) for ref in refs}=={'0','1'},
+            'REPAIR_ORCHESTRATION_TESTS_INCOMPLETE')
+    evidence.extend(refs)
     source_files=scientific_source_agreement(fresh_config['source'],provenance['source_directory'])
     evidence.extend(source_files)
     audit=json.loads(verified(spec['audit']).read_text())

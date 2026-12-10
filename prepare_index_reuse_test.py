@@ -3,7 +3,7 @@ import pytest
 from pathlib import Path
 from scripts.prepare_index_reuse import prepare
 from neutrinomass.database.planning import generation_plan
-from neutrinomass.database.checkpoints import CheckpointStore,atomic_json,digest_file
+from neutrinomass.database.checkpoints import CheckpointStore,atomic_json,digest_file,WorkBudget,BudgetExpired
 from neutrinomass.database.validated_reuse import approved_reuse
 
 
@@ -17,7 +17,9 @@ def test_preparation_preserves_producer_is_repeatable_and_locks(tmp_path):
     def ref(p):return dict(path=str(p),sha256=digest_file(p))
     approval=tmp_path/'approval.json';atomic_json(approval,dict(passed=True,target_source_commit='new',assignment_size=256,
         operators=[dict(root=str(old),operator='1',seed=0,reason='EXACT_REPLAY',plan=ref(old/'plan.json'),stages={'units/00000000/generation':ref(directory/'checkpoint.json')})]))
-    result=prepare(ref(approval),new,{'source_commit':'new','hash_seed':'0'})
+    with pytest.raises(BudgetExpired):
+        prepare(ref(approval),new,{'source_commit':'new','hash_seed':'0'},budget=WorkBudget(fault_after=1))
+    result=prepare(ref(approval),new,{'source_commit':'new','hash_seed':'0'},budget=WorkBudget())
     assert prepare(ref(approval),new,{'source_commit':'new','hash_seed':'0'})==result
     target=new/'seed-0/1/units/00000000/generation'
     assert (directory/'checkpoint.json').read_bytes()==(target/'checkpoint.json').read_bytes()
@@ -57,3 +59,18 @@ def test_artifact_audit_resumes_and_rejects_corruption(tmp_path):
     (op/directories[-1]/output['path']).write_bytes(b'truncated')
     with pytest.raises(ValueError,match='Damaged'):
         audit([root],tmp_path/'corrupt',old_commit='old',budget=WorkBudget())
+
+
+def test_fresh_campaign_reuse_requires_accepted_report_and_complete_stages(tmp_path):
+    from scripts.prepare_index_campaign import fresh_candidate,ref
+    from neutrinomass.database.pipeline import run_operator
+    root=tmp_path/'fresh';historical=Path(__file__).parent/'tests/fixtures/historical/op_1.dat'
+    run_operator('1',historical,root,dict(source_commit='tested',hash_seed='0'))
+    with pytest.raises(ValueError,match='NOT_ACCEPTED'):
+        fresh_candidate(root,'1',0,{'evidence':[]},'tested',digest_file(historical))
+    acceptance={'evidence':[ref(root/'report.json')]}
+    candidate=fresh_candidate(root,'1',0,acceptance,'tested',digest_file(historical))
+    assert candidate['stages'] and 'publication' not in candidate['stages']
+    path=root/'structural/checkpoint.json';state=json.loads(path.read_text());state['complete']=False;atomic_json(path,state)
+    with pytest.raises(ValueError,match='INCOMPLETE'):
+        fresh_candidate(root,'1',0,acceptance,'tested',digest_file(historical))

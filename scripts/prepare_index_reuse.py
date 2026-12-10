@@ -28,7 +28,7 @@ def translate(value, old_root, new_root, new_commit):
     return value
 
 
-def _prepare(approval_reference,destination,producer):
+def _prepare(approval_reference,destination,producer,boundary=None):
     approval_path=verified(approval_reference);approval=json.loads(approval_path.read_text())
     if approval.get('passed') is not True or approval['target_source_commit']!=producer['source_commit']:
         raise ValueError('REUSE_APPROVAL_TARGET_MISMATCH')
@@ -80,6 +80,7 @@ def _prepare(approval_reference,destination,producer):
                 original_source_commit=state['contract']['source_commit'],
                 target_contract=translate(state['contract'],old,new,producer['source_commit']),
                 reason=item['reason'])
+            if boundary:boundary(dict(verified_stages=len(entries),operator=name,seed=seed,stage=relative))
         operators.append(dict(operator=name,seed=seed,stages=len(approved)))
     certificate=destination/'reuse-certificate.json'
     cert=dict(passed=True,target_source_commit=producer['source_commit'],
@@ -95,11 +96,23 @@ def _prepare(approval_reference,destination,producer):
     return dict(path=str(manifest),sha256=digest_file(manifest),stages=len(entries))
 
 
-def prepare(approval_reference,destination,producer):
+def prepare(approval_reference,destination,producer,*,budget=None):
     destination=Path(destination).resolve();destination.mkdir(parents=True,exist_ok=True)
     with (destination/'reuse-preparation.lock').open('a+') as lock:
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
-        return _prepare(approval_reference,destination,producer)
+        if budget is None:return _prepare(approval_reference,destination,producer)
+        identity=dict(algorithm='certified-reuse-preparation-v1',producer=producer,
+            approval=approval_reference,destination=str(destination),validator_sha256=digest_file(__file__))
+        with CheckpointStore(destination/'reuse-preparation-progress',identity) as store:
+            if store.state['complete']:
+                from neutrinomass.database.validated_reuse import approved_reuse
+                result=store.state['progress']['result'];verified(result)
+                with approved_reuse(result['path'],source_commit=producer['source_commit']):pass
+                return result
+            def boundary(progress):
+                budget.boundary(lambda:store.save(progress),progress=dict(phase='prepare-certified-reuse',**progress))
+            result=_prepare(approval_reference,destination,producer,boundary)
+            store.save(dict(result=result),complete=True);return result
 
 
 if __name__=='__main__':

@@ -11,7 +11,8 @@ def main():
     p=runtime_provenance();root=Path(p['source_directory']);a.output.mkdir(parents=True,exist_ok=True)
     assert p['python_version']=='3.11.3'
     tests=['index_repair_driver_test.py','erratum_campaign_chain_test.py','erratum_execution_manifest_test.py',
-           'import_reused_queue_test.py','index_repair_gate_test.py','erratum_gate_test.py','erratum_recovery_test.py']
+           'import_reused_queue_test.py','index_repair_gate_test.py','erratum_gate_test.py','erratum_recovery_test.py',
+           'prepare_index_reuse_test.py','repaired_campaign_test.py','index_repair_admission_test.py','index_repair_actions_test.py']
     for seed in (0,1):
         xml=a.output/f'seed-{seed}.xml';env=dict(os.environ,PYTHONHASHSEED=str(seed),PYTHONPATH=str(root))
         with xml.with_suffix('.log').open('w') as log:
