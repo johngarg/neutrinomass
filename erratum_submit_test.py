@@ -1,4 +1,8 @@
 import json
+import os
+from pathlib import Path
+import subprocess
+import sys
 from types import SimpleNamespace
 import pytest
 
@@ -14,6 +18,42 @@ def configuration(tmp_path):
     path=tmp_path/"config.json"
     path.write_text(json.dumps(config))
     return path,config
+
+
+def test_advance_warning_allows_checkpoint_and_queue_handoff(tmp_path):
+    path, config = configuration(tmp_path)
+    probe = tmp_path / "signal_probe.py"
+    config.update(source=str(Path(controller.__file__).resolve().parent),
+                  interpreter=sys.executable, worker_driver=str(probe))
+    path.write_text(json.dumps(config))
+    queue = WorkQueue(config["queue"])
+    queue.add("finalise", {}, phase="validation", seed=0)
+    probe.write_text("""
+import json, os, signal, sys
+from neutrinomass.database.checkpoints import BudgetExpired, WorkBudget
+from neutrinomass.database.work_queue import WorkQueue
+with open(sys.argv[-1]) as stream:
+    queue = WorkQueue(json.load(stream)["queue"])
+worker = os.environ["SLURM_JOB_ID"]
+unit = queue.claim(worker, phase="validation", seed=0)
+saved = []
+try:
+    with WorkBudget().signals() as budget:
+        os.kill(os.getpid(), signal.SIGUSR1)
+        budget.boundary(lambda: saved.append(1))
+except BudgetExpired:
+    assert saved == [1]
+    os.kill(os.getpid(), signal.SIGUSR1)
+    assert queue.continuation(unit["id"], worker, saved) == "pending"
+    sys.exit(75)
+""")
+    script = controller.launcher(config, path, "work")
+    result = subprocess.run(
+        ["bash", "-c", 'module() { :; }; source "$1"', "probe", str(script)],
+        env=dict(os.environ, SLURM_JOB_ID="123"), capture_output=True, text=True,
+        timeout=60)
+    assert result.returncode == 75, result.stderr
+    assert queue.claim("next", phase="validation", seed=0)["id"] == "finalise"
 
 
 @pytest.mark.parametrize("limit",[1,3,4])
