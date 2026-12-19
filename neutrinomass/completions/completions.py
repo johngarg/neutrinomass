@@ -11,6 +11,7 @@ from neutrinomass.tensormethod.core import (
     is_invariant_symbol,
     Operator,
     get_dynkin,
+    normalise_operator_input,
     D,
 )
 from neutrinomass.tensormethod.contract import (
@@ -60,6 +61,7 @@ from neutrinomass.completions.core import (
     RealScalar,
 )
 from neutrinomass.completions.topologies import get_topology_data, Leaf
+from neutrinomass.completions.vertex_cache import current_cache, vanishes
 from neutrinomass.utils import pmatch
 from neutrinomass.utils.functions import stringify_qns, conjugate_term
 
@@ -250,7 +252,7 @@ def indexed_fields_with_counters(op: Operator) -> Dict[IndexedField, int]:
     return dict(flat)
 
 
-def partition_stream(operator: EffectiveOperator, verbose=False) -> Iterable[dict]:
+def partition_stream(operator: EffectiveOperator, verbose=False, *, select_range=False) -> Iterable[dict]:
     """Yield operator partitions, epsilons and graphs of the form:
 
     {"fields": ((L(u0, I_0), 18), ...)
@@ -261,8 +263,10 @@ def partition_stream(operator: EffectiveOperator, verbose=False) -> Iterable[dic
     information required to find the completion.
 
     """
-    from neutrinomass.completions.selection import selected_partition_family
-    topology_data_list = get_topology_data(**operator.topology_type)
+    from neutrinomass.completions.selection import (
+        selected_partition_family, assignment_range, selected_topology,
+    )
+    topology_data_list = get_topology_data(**operator.topology_type, selected=selected_topology())
 
     colour_ops = colour_singlets([operator.operator], overcomplete=True)
     colour_ops = [EffectiveOperator(operator.name, op) for op in colour_ops]
@@ -287,7 +291,12 @@ def partition_stream(operator: EffectiveOperator, verbose=False) -> Iterable[dic
                 continue
             epsilons = op.operator.epsilons
 
-            for assignment, perm in enumerate(_field_assignments(fields, topology_data["partition"])):
+            assignments = enumerate(_field_assignments(fields, topology_data["partition"]))
+            # Canonical enumeration needs the whole prefix to decide first
+            # representatives. Only unpruned streams can skip it.
+            if select_range:
+                assignments = assignment_range(assignments)
+            for assignment, perm in assignments:
                 g = topology_data["graph"]
                 g = set_external_fields(perm, g, fields_and_counters)
 
@@ -432,8 +441,7 @@ def get_lorentz_epsilons(fields: Tuple[IndexedField]) -> Tuple[bool, List[Tensor
     if n_derivs == 2 and len(fields) == 3:
         fields = sorted(fields, key=lambda f: -f.derivs)
 
-    prod = reduce(lambda x, y: x * y, fields)
-    undotted, dotted, _, _, _, = prod.indices_by_type.values()
+    undotted, dotted, _, _, _ = Index.indices_by_type(_field_indices(fields)).values()
 
     # Reject vector contraction
     if len(undotted) == 1 and len(dotted) == 1:
@@ -450,7 +458,14 @@ def get_lorentz_epsilons(fields: Tuple[IndexedField]) -> Tuple[bool, List[Tensor
             indices.pop(-1)
 
         for i, j in chunks(indices, 2):
-            epsilons.append(eps(f"-{i} -{j}"))
+            labels = f"-{i} -{j}"
+            cache = current_cache()
+            if cache is None:
+                epsilons.append(eps(labels))
+            else:
+                if labels not in cache.lorentz:
+                    cache.put(cache.lorentz, labels, eps(labels))
+                epsilons.append(cache.lorentz[labels])
 
     return True, epsilons
 
@@ -1513,8 +1528,7 @@ def separate_gauge_epsilons(
 
     """
 
-    prod_fields = reduce(lambda x, y: x * y, fields)
-    free_indices = prod_fields.get_free_indices()
+    free_indices = _field_indices(fields)
     contracted_epsilons, spectator_epsilons = [], []
 
     # contracted epsilons are those all of whose indices are contracted on the
@@ -1557,7 +1571,34 @@ def is_singlet(operator: Operator, ignore=("3b",)) -> bool:
 def is_vanishing_interaction(term: Operator) -> bool:
     """Return whether tensor symmetries make an interaction vanish."""
 
-    return term.safe_simplify() == 0
+    return vanishes(term)
+
+
+def _field_indices(fields):
+    """Skip a temporary product when no pair of field slots can contract."""
+    if current_cache() is not None:
+        indices = [i for f in normalise_operator_input(*fields) for i in f.indices]
+        if len({(i.tensor_index_type, i.name) for i in indices}) == len(indices):
+            return indices
+    return _product(*fields).get_free_indices()
+
+
+def _product(*factors):
+    """Build the final sorted tensor product once, without partial TensMuls."""
+    cache = current_cache()
+    if cache is None:
+        return reduce(lambda x, y: x * y, factors)
+    key = tuple(map(id, factors))
+    if key not in cache.products:
+        product = Operator(*normalise_operator_input(*factors))
+        cache.put(cache.products, key, (factors, product))
+    return cache.products[key][1]
+
+
+def _extend_product(op, *factors):
+    if current_cache() is None:
+        return reduce(lambda a, b: a * b, factors, op)
+    return _product(*op.tensors, *factors) if factors else op
 
 
 def exotic_field_and_term(
@@ -1616,6 +1657,19 @@ def exotic_field_and_term(
         # field_dict mutated here!
         field_dict[field_key] = symbol
 
+    cache = current_cache()
+    if cache is None:
+        return _make_vertex(op, symbol, exotic_indices, exotic_charges)
+    # Species allocation above must still run in each tree. The same ordered
+    # product and allocated label determine the whole regular vertex.
+    key = (id(op), symbol)
+    if key not in cache.vertices:
+        result = _make_vertex(op, symbol, exotic_indices, exotic_charges)
+        cache.put(cache.vertices, key, (op, result))
+    return cache.vertices[key][1]
+
+
+def _make_vertex(op, symbol, exotic_indices, exotic_charges):
     # for Dirac and Majorana fermions, always keep plain symbol left handed
     to_conj = False
     if exotic_indices and exotic_indices[0] == "d":
@@ -1650,7 +1704,7 @@ def exotic_field_and_term(
     # lowered indices at all). Won't need to do this if removing a derivative in
     # the process
     partner, fix_su2_epsilons = partner.lower_su2()
-    term = reduce(lambda x, y: x * y, fix_su2_epsilons, op * partner)
+    term = _extend_product(op, partner, *fix_su2_epsilons)
 
     # construct term and check to see if vanishes. This is a very costly step,
     # check first whether there are any doubled up fields in the term and only
@@ -1795,9 +1849,7 @@ def contract(
     spectator_gauge_eps, eps_to_remove = separate_gauge_epsilons(fields, gauge_epsilons)
     # contracted_fields is the fields (with the derivatives still present) with
     # lorentz indices contracted
-    contracted_fields = reduce(
-        lambda x, y: x * y, (*fields, *lorentz_epsilons, *eps_to_remove)
-    )
+    contracted_fields = _product(*fields, *lorentz_epsilons, *eps_to_remove)
 
     exotic, partner, maybe_term = exotic_field_and_term(
         contracted_fields, symbols, field_dict
@@ -2143,33 +2195,24 @@ def construct_completion(
         derivative_state=derivative_state,
     )
 
-    reduced_partition = [reduced_row(row, func) for row in partition]
+    reduced_partition = []
+    for row in partition:
+        leaf = reduced_row(row, func)
+        if isinstance(leaf.field, str):
+            return leaf.field
+        reduced_partition.append(leaf)
 
-    # construct final interaction term and add to terms
-    prod = None
-    for i in reduced_partition:
-        f = i.field
-        if isinstance(f, str):
-            return f
-
-        if prod is None:
-            prod = f
-        else:
-            prod *= f
-
-    fields = [f for f in prod.tensors if isinstance(f, IndexedField)]
+    # The complete product below checks the final indices. Only its field
+    # order is needed to choose the Lorentz contraction here.
+    fields = normalise_operator_input(*(leaf.field for leaf in reduced_partition))
 
     prepared = prepare_lorentz_contraction(fields, derivative_state)
     if prepared is None:
         return "Bad Lorentz contraction."
 
     fields, new_lorentz_epsilons, derivative_route = prepared
-    prod = reduce(lambda x, y: x * y, fields)
-
     _, eps_to_remove = separate_gauge_epsilons(fields, gauge_epsilons)
-
-    for e in [*new_lorentz_epsilons, *eps_to_remove]:
-        prod *= e
+    prod = _product(*fields, *new_lorentz_epsilons, *eps_to_remove)
 
     # mutate Lorentz epsilons with last contraction
     lorentz_epsilons += new_lorentz_epsilons
@@ -2394,7 +2437,7 @@ def partition_completion(partition) -> Union[Completion, FailedCompletion]:
                 "Zero projection in the historical derivative-placement basis."
             )
     elif completion_operator is None:
-        explicit_op = reduce(lambda a, b: a * b, lorentz_epsilons, op.operator)
+        explicit_op = _extend_product(op.operator, *lorentz_epsilons)
     else:
         explicit_op = completion_operator.operator
     completion.operator = EffectiveOperator(op.name, explicit_op)
@@ -2411,7 +2454,8 @@ def operator_completions(
     """
     from neutrinomass.completions.selection import selected_assignment, assignment_boundary
     from neutrinomass.completions.species import partition_candidates
-    parts = partition_stream(operator, verbose=verbose)
+    options = {"select_range": True} if not canonical_partitions and current_cache() else {}
+    parts = partition_stream(operator, verbose=verbose, **options)
     if canonical_partitions:
         parts = _nonisomorphic_partitions(parts)
     if verbose:

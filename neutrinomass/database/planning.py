@@ -3,10 +3,11 @@
 from math import factorial
 
 from neutrinomass.completions.completions import (
-    derivative_generation_context, get_topology_data, colour_singlets,
+    derivative_generation_context, colour_singlets,
     operator_strip_derivs, construct_operator,
 )
 from neutrinomass.completions.core import EffectiveOperator
+from neutrinomass.completions.topologies import topology_paths
 from neutrinomass.database.rebuild import operator_registry, operator_kind, DERIVATIVE_KIND
 
 
@@ -28,10 +29,10 @@ def generation_plan(operator_name,assignment_size=256):
         kind=combo.topology_type
         assignments=factorial(kind["n_scalars"])*factorial(kind["n_fermions"])
         colours=len(colour_singlets([combo.operator],overcomplete=True))
-        for topology in get_topology_data(**kind):
+        for topology in topology_paths(**kind):
             for colour in range(colours):
                 for start in range(0,assignments,assignment_size):
                     units.append(dict(producer=producer,placement=placement,
-                        topology=topology["canonical_topology"],colour=colour,
+                        topology=topology,colour=colour,
                         assignment_start=start,assignment_stop=min(start+assignment_size,assignments)))
     return units

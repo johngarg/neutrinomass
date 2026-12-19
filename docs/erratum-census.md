@@ -40,6 +40,42 @@ rules. These are historical baselines, not corrected census totals.
 15 global models, appearing in 40 entries of 27b/27d/29a/29b, had conjugate
 one-loop counterparts missed by the literal v10 lookup.
 
+## Generation performance
+
+The staged worker reuses the most recent verified historical input across
+consecutive claims. A fresh worker, changed file identity or finalisation
+requires another SHA-256 check against the configured historical manifest.
+Each invocation still verifies the persisted plan and checkpoint contracts.
+Only regular plans with one colour structure are reused. Other plans can
+allocate new indices during construction.
+
+An unpruned regular range selects assignments before copying and labelling
+graphs. Canonical enumeration needs the earlier assignments to decide which
+representatives survive. The selected topology has a private graph copy.
+Generation can share products and allocated vertices within a unit, after
+the species allocator has run for that occurrence. The decoder uses separate
+bounded tables for read-only reconstructed tensors and interactions. Each
+record still undergoes the JSON round trip, validation and exact reduction.
+Cache keys preserve the ordered slots, index incidence, field statistics
+and charges. Matching also preserves the label map and conjugation.
+
+For gauge amplitudes without derivative placements, the pinned SymPy 1.2
+path canonicalises dummy pairs in slot order. Keep all minimal ties to
+detect sign cancellation, and contract metrics after the first canonical
+permutation. The general routine handles other versions, small products
+and unsupported symmetry groups. Tests compare signed results, including
+zeroes, with the original symbolic calculation.
+
+Use the pinned environment and `PYTHONHASHSEED=0` for current measurements.
+Compare ordered generation bytes, decoded output and evidence, structural
+representatives and signed amplitude evidence. For an interrupted run,
+concatenate generation chunks in sequence. Fresh dummy names can differ
+when allocator histories differ. Verify the renaming and compare the
+decoded completions exactly in both directions. Compare complete reports
+separately because they include merging, historical coverage and global
+interaction matching. A change of producer still requires explicit approval
+of any reused stages.
+
 ## Stages and continuations
 
 `census_operator.py` retains whole-operator invocation and uses the same

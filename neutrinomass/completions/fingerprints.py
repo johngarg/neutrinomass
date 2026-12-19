@@ -8,6 +8,7 @@ from typing import Iterable, Tuple
 import networkx as nx
 
 from neutrinomass.completions.core import Completion
+from neutrinomass.completions.vertex_cache import current_cache
 from neutrinomass.completions.equivalence import (
     conjugated_interaction_graph,
     field_label_parts,
@@ -22,6 +23,16 @@ def interaction_fingerprint(term) -> str:
     this collision-resistant digest is only a compact regression identifier.
     """
 
+    cache = current_cache()
+    if cache is None:
+        return _interaction_fingerprint(term)
+    key = cache.vertex_key(term)
+    if key not in cache.fingerprints:
+        cache.put(cache.fingerprints, key, _interaction_fingerprint(term))
+    return cache.fingerprints[key]
+
+
+def _interaction_fingerprint(term):
     def graph_hash(graph):
         graph = graph.copy()
         nx.set_node_attributes(

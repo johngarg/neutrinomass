@@ -671,8 +671,11 @@ class Completion:
         for e in self.exotics:
             # normalise hypercharge to be positive
             if e.y < 0:
-                charges = sorted(e.conj.charges.items())
-                sm = e.conj.sm_irrep
+                # Conjugation negates all abelian charges and exchanges the
+                # colour Dynkin labels. The weak representation is self-dual.
+                charges = sorted((name, -value) for name, value in e.charges.items())
+                up, down, weak = e.sm_irrep
+                sm = down, up, weak
             else:
                 charges = sorted(e.charges.items())
                 sm = e.sm_irrep

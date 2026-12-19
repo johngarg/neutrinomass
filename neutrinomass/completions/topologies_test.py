@@ -19,6 +19,25 @@ def test_topology_parsers_reject_executable_input():
         eval_graph("__import__('os').system('echo unsafe')")
 
 
+def test_selected_templates_are_private_and_reloaded_on_change(tmp_path, monkeypatch):
+    from neutrinomass.completions import topologies
+
+    partition = tmp_path / "partition"
+    graph = tmp_path / "graph"
+    partition.write_text("List(S(1), S(2))")
+    graph.write_text("(1,2)")
+    monkeypatch.setattr(topologies, "topology_paths",
+                        lambda *args: {"2s0f_1": (partition, None, graph)})
+
+    def selected():
+        return get_topology_data(2, 0, selected="2s0f_1")[0]["graph"]
+
+    selected().clear()
+    assert list(selected().edges) == [(1, 2)]
+    graph.write_text("(1,3)\n(2,3)")
+    assert set(selected().nodes) == {1, 2, 3}
+
+
 def test_published_5s2f_topology_names():
     assert paper_topology_name("5s2f_18") == "5s2f_10"
     assert paper_topology_name("5s2f_19") == "5s2f_11"

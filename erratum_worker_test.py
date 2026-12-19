@@ -5,7 +5,7 @@ from neutrinomass.database.work_queue import WorkQueue
 
 def test_queue_worker_resumes_when_another_worker_publishes_the_plan(tmp_path,monkeypatch):
     config=dict(queue=str(tmp_path/"queue.sqlite3"),phase="validation",root=str(tmp_path/"run"),
-                historical=str(tmp_path),assignment_size=2)
+                historical=str(tmp_path),assignment_size=2,historical_hashes={})
     queue=WorkQueue(config["queue"])
     queue.add("first",dict(operator="1",unit=0,stage="local-reduction"),phase="validation",seed=0)
     provenance={key:None for key in ("source_commit","dirty_worktree","working_tree_digest",

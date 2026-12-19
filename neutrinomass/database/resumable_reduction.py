@@ -8,6 +8,7 @@ from neutrinomass.completions.completions import (
     are_equivalent_completions, exact_completion_bucket_key,
 )
 from neutrinomass.completions.fingerprints import completion_fingerprint
+from neutrinomass.completions.vertex_cache import vertex_cache
 from neutrinomass.database.checkpoints import (
     CheckpointStore, WorkBudget, digest_file,
 )
@@ -55,7 +56,7 @@ def reduce_resumable(paths, directory, contract, *, budget=None, scratch=None,
     with CheckpointStore(directory,identity) as store:
         if store.state["complete"]:
             return store.state
-        with store.database(scratch) as db:
+        with store.database(scratch) as db, vertex_cache(decoded=True):
             db.executescript("""
                 CREATE TABLE IF NOT EXISTS representatives (
                     sequence INTEGER PRIMARY KEY, bucket_key TEXT NOT NULL,

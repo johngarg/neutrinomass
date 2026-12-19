@@ -17,12 +17,14 @@ from neutrinomass.database.serialization import dumps_completion, loads_completi
 
 def canonical_species_descriptor(field):
     """Include zero-hypercharge conjugation and the full Dirac orbit."""
-    states = [field, field.conj]
-    if exotic_species_kind(field) == "dirac_fermion":
-        states += [field.dirac_partner(), field.dirac_partner().conj]
+    # Both conjugation and Dirac partnership swap the two colour
+    # Dynkin labels and negate all charges. Their composition restores the
+    # original descriptor. Orientation choices are still tested below.
+    up, down, weak = field.sm_irrep
+    charges = sorted(field.charges.items())
     descriptions = [
-        (tuple(f.sm_irrep), tuple(sorted((k, str(v)) for k, v in f.charges.items())))
-        for f in states
+        ((up, down, weak), tuple((k, str(v)) for k, v in charges)),
+        ((down, up, weak), tuple((k, str(-v)) for k, v in charges)),
     ]
     return exotic_species_kind(field), min(descriptions, key=repr)
 

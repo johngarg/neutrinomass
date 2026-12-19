@@ -12,7 +12,7 @@ import traceback
 from neutrinomass.database.checkpoints import WorkBudget,BudgetExpired,atomic_json,digest_file
 from neutrinomass.database.provenance import runtime_provenance,scientific_contract
 from neutrinomass.database.planning import generation_plan
-from neutrinomass.database.pipeline import run_operator
+from neutrinomass.database.pipeline import WorkerInputs, run_operator
 from neutrinomass.database.work_queue import WorkQueue,progress_signature
 
 
@@ -45,6 +45,7 @@ def work(config,provenance,*,seconds=5400):
     seed=int(os.environ["PYTHONHASHSEED"])
     deadline=time.monotonic()+seconds
     contract=scientific_contract(provenance)
+    inputs=WorkerInputs(config["historical_hashes"])
     scratch=Path(os.environ.get("SLURM_TMPDIR",os.environ.get("TMPDIR","/tmp")))/f"erratum-{worker}"
     scratch.mkdir(parents=True,exist_ok=True)
     while deadline-time.monotonic()>300:
@@ -63,7 +64,7 @@ def work(config,provenance,*,seconds=5400):
                     # Queue ownership already authorizes continuation. Another
                     # worker may publish the shared plan while this one starts.
                     assignment_size=config["assignment_size"],resume=True,
-                    budget=budget,scratch=scratch)
+                    budget=budget,scratch=scratch,inputs=inputs)
         except BudgetExpired:
             owned=(output if payload["unit"] is None else
                    output/"units"/f"{payload['unit']:08d}")

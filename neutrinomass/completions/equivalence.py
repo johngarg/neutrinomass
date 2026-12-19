@@ -9,6 +9,7 @@ import networkx as nx
 from sympy import Rational
 
 from neutrinomass.tensormethod.core import IndexedField
+from neutrinomass.completions.vertex_cache import current_cache
 
 
 def field_label_parts(label: str):
@@ -329,14 +330,27 @@ def equivalent_lagrangians(terms1, terms2, label_mapping=None) -> bool:
     candidate_matches.add_nodes_from(left_nodes, bipartite=0)
     candidate_matches.add_nodes_from(right_nodes, bipartite=1)
 
+    cache = current_cache()
+    mapping = _mapping_items(label_mapping or {})
     left_graphs = [interaction_graph(term, label_mapping) for term in terms1]
     for left_number, left_graph in enumerate(left_graphs):
         for right_number in sorted(possible[left_number]):
             alternatives = right_graphs[right_number]
-            for right_graph in alternatives:
+            for conjugated, right_graph in enumerate(alternatives):
                 if left_graph.graph["coarse_key"] != right_graph.graph["coarse_key"]:
                     continue
-                if nx.is_isomorphic(left_graph, right_graph, node_match=_NODE_MATCH):
+                if cache is None:
+                    match = nx.is_isomorphic(left_graph, right_graph, node_match=_NODE_MATCH)
+                else:
+                    # Cache the exact comparison of a single pair. Sharing
+                    # one interaction does not equate the whole Lagrangian.
+                    key = (cache.vertex_key(terms1[left_number]), mapping,
+                           cache.vertex_key(terms2[right_number]), conjugated)
+                    if key not in cache.matches:
+                        result = nx.is_isomorphic(left_graph, right_graph, node_match=_NODE_MATCH)
+                        cache.put(cache.matches, key, result)
+                    match = cache.matches[key]
+                if match:
                     candidate_matches.add_edge(
                         ("left", left_number), ("right", right_number)
                     )

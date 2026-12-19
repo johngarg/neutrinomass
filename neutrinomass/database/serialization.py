@@ -24,6 +24,7 @@ from neutrinomass.completions.core import (
     VectorLikeDiracFermion,
 )
 from neutrinomass.completions.topologies import Leaf
+from neutrinomass.completions.vertex_cache import current_cache
 from neutrinomass.tensormethod.core import IndexedField, Operator, delta, eps
 
 
@@ -78,6 +79,15 @@ def _decode_stripped(stripped):
 def tensor_to_data(tensor):
     """Convert an indexed field or invariant tensor to JSON-compatible data."""
 
+    cache = current_cache()
+    if cache is None:
+        return _tensor_to_data(tensor)
+    if id(tensor) not in cache.encoded:
+        cache.put(cache.encoded, id(tensor), (tensor, _tensor_to_data(tensor)))
+    return cache.encoded[id(tensor)][1]
+
+
+def _tensor_to_data(tensor):
     if isinstance(tensor, IndexedField):
         field_class = (
             tensor.__class__.__name__
@@ -118,6 +128,19 @@ def tensor_to_data(tensor):
 def tensor_from_data(data):
     """Reconstruct a tensor from versioned JSON data."""
 
+    cache = current_cache()
+    if cache is None:
+        return _tensor_from_data(data)
+    # The complete JSON value includes statistics, charge order, stripped
+    # fields, concrete indices and Dirac orientation. Only share read-only
+    # reconstructions within one pass, never between ordinary API callers.
+    key = repr(data)
+    if key not in cache.tensors:
+        cache.put(cache.tensors, key, _tensor_from_data(data))
+    return cache.tensors[key]
+
+
+def _tensor_from_data(data):
     kind = data["kind"]
     indices = " ".join(data["indices"])
     if kind == "epsilon":
@@ -165,7 +188,13 @@ def operator_to_data(operator):
 
 
 def operator_from_data(data):
-    return Operator(*(tensor_from_data(tensor) for tensor in data))
+    cache = current_cache()
+    if cache is None:
+        return Operator(*(tensor_from_data(tensor) for tensor in data))
+    key = repr(data)
+    if key not in cache.operators:
+        cache.put(cache.operators, key, Operator(*(tensor_from_data(t) for t in data)))
+    return cache.operators[key]
 
 
 def partition_to_data(partition):

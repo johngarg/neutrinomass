@@ -14,6 +14,7 @@ from neutrinomass.database.checkpoints import CheckpointStore, WorkBudget, canon
 from neutrinomass.database.resumable_reduction import input_contract, lines_from_paths
 from neutrinomass.database.serialization import dumps_completion, loads_completion
 from neutrinomass.database.rebuild import round_trip_signature
+from neutrinomass.completions.vertex_cache import vertex_cache, vanishes
 
 
 def output_paths(directory, state, prefix="chunk-"):
@@ -57,7 +58,8 @@ def generate_unit(operator_name, selection, directory, contract, *, budget=None)
                 progress["next_assignment"] = partition["assignment"]+1
                 budget.boundary(save, progress=dict(stage="generation", **progress))
 
-            with generation_selection(resumed_selection,boundary):
+            with generation_selection(resumed_selection,boundary), vertex_cache(
+                    operator_name not in DERIV_EFF_OPERATORS, generated=True):
                 for completion in completion_stream(operator_name):
                     validate_completion(completion, check_vanishing=False)
                     chunk.write(canonical_json(dict(
@@ -84,7 +86,8 @@ def map_records(paths, directory, contract, transform, *, algorithm, budget=None
     with CheckpointStore(directory,identity) as store:
         if store.state["complete"]:
             return store.state
-        with store.database(scratch) as db:
+        with store.database(scratch) as db, vertex_cache(
+                transform in (decode_record, amplitude_record), decoded=True):
             db.executescript("""
                 CREATE TABLE IF NOT EXISTS output (input INTEGER, part INTEGER, payload TEXT,
                     PRIMARY KEY(input,part));
@@ -126,7 +129,7 @@ def decode_record(line):
     # Structural/routing errors block; the known tensor-statistics correction
     # is retained as a concrete rejected-record witness.
     validate_completion(completion,check_vanishing=False)
-    zero = [i for i,t in enumerate(completion.terms) if t.safe_simplify() == 0]
+    zero = [i for i,t in enumerate(completion.terms) if vanishes(t)]
     evidence = dict(code="DECODED_VANISHING_VERTEX" if zero else "ACCEPTED",
                     topology=topology_key(completion), vanishing_term_indices=zero,
                     fingerprint=repr(signature[0]),signature=repr(signature),

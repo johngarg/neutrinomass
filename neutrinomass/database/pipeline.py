@@ -25,6 +25,7 @@ from neutrinomass.database.rebuild import (
     peak_memory_mib,
 )
 from neutrinomass.database.serialization import loads_completion
+from neutrinomass.completions.vertex_cache import vertex_cache
 from neutrinomass.completions.fingerprints import (
     completion_fingerprint,species_model_fingerprint,propagator_model_fingerprint,
 )
@@ -34,6 +35,7 @@ def artifact_path(directory,state,key="output"):
     return Path(directory)/state["artifacts"][key]["path"]
 
 
+@vertex_cache(decoded=True)
 def summary_record(line):
     completion=loads_completion(line)
     fingerprint=completion_fingerprint(completion)
@@ -59,8 +61,47 @@ def digest_strings(values,*,sort=False):
     return digest.hexdigest()
 
 
+class WorkerInputs:
+    """Keep the last verified input and plan for consecutive queue claims.
+
+    A fresh worker always hashes again. Only selected generation units can
+    skip a read. Finalisation rehashes before consuming the legacy archive.
+    The persisted plan and all checkpoint contracts are still checked.
+    """
+
+    def __init__(self, historical_hashes):
+        self.expected = dict(historical_hashes)
+        self._verified = None
+        self._plan_key = None
+        self._plan = None
+
+    @staticmethod
+    def _identity(path):
+        info = path.stat()
+        return (path, info.st_dev, info.st_ino, info.st_size,
+                info.st_mtime_ns, info.st_ctime_ns)
+
+    def prepare(self, name, path, size, *, selected):
+        key = (name, self._identity(path))
+        digest = self.expected[name]
+        if not selected or key != self._verified:
+            if digest_file(path) != digest or key[1] != self._identity(path):
+                raise ValueError(f"HISTORICAL_INPUT_HASH_MISMATCH: {name}")
+            self._verified = key
+
+        if selected and self._plan_key == (name, size):
+            return digest, self._plan
+        plan = generation_plan(name, size)
+        # Planning multiple colours allocates a fresh dummy index. Preserve
+        # that allocation sequence, and all derivative placement work.
+        if plan and plan[0]["producer"] == "regular" and plan[-1]["colour"] == 0:
+            self._plan_key, self._plan = (name, size), plan
+        return digest, plan
+
+
 def run_operator(operator_name,historical_path,output_dir,contract,*,budget=None,scratch=None,
-                 assignment_size=256,stage="all",unit=None,resume=False,stage_unit=None):
+                 assignment_size=256,stage="all",unit=None,resume=False,stage_unit=None,
+                 inputs=None):
     """Execute stable work, then publish only a fully closed historical audit.
 
     ``unit`` is a zero-based index into the persisted generation plan. A
@@ -75,8 +116,13 @@ def run_operator(operator_name,historical_path,output_dir,contract,*,budget=None
     historical_path=Path(historical_path)
     operator=operator_registry()[operator_name]
     order=operator_strip_derivs(operator.operator)["n_derivs"] if operator_kind(operator_name)==DERIVATIVE_KIND else 0
-    contract=dict(contract,operator=operator_name,historical_sha256=digest_file(historical_path))
-    plan=generation_plan(operator_name,assignment_size)
+    if inputs is None:
+        digest = digest_file(historical_path)
+        plan = generation_plan(operator_name,assignment_size)
+    else:
+        digest, plan = inputs.prepare(operator_name, historical_path, assignment_size,
+                                      selected=unit is not None)
+    contract=dict(contract,operator=operator_name,historical_sha256=digest)
     plan_path=root/"plan.json"
     if plan_path.exists():
         if not resume:
