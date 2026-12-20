@@ -14,6 +14,7 @@ from neutrinomass.database.checkpoints import CheckpointStore, WorkBudget, canon
 from neutrinomass.database.resumable_reduction import input_contract, lines_from_paths
 from neutrinomass.database.serialization import dumps_completion, loads_completion
 from neutrinomass.database.rebuild import round_trip_signature
+from neutrinomass.completions.vertex_cache import vertex_cache, vanishes
 
 
 def output_paths(directory, state, prefix="chunk-"):
@@ -57,7 +58,8 @@ def generate_unit(operator_name, selection, directory, contract, *, budget=None)
                 progress["next_assignment"] = partition["assignment"]+1
                 budget.boundary(save, progress=dict(stage="generation", **progress))
 
-            with generation_selection(resumed_selection,boundary):
+            with generation_selection(resumed_selection,boundary), vertex_cache(
+                    operator_name not in DERIV_EFF_OPERATORS, generated=True):
                 for completion in completion_stream(operator_name):
                     validate_completion(completion, check_vanishing=False)
                     chunk.write(canonical_json(dict(
@@ -81,10 +83,44 @@ def map_records(paths, directory, contract, transform, *, algorithm, budget=None
         identity["record_range"]=[record_start,record_stop]
     if ordinal_offset:
         identity["ordinal_offset"]=ordinal_offset
+    return _map_records(paths,directory,identity,transform,budget,scratch,
+                        record_start,record_stop,ordinal_offset)
+
+
+def normalize_historical(operator, path, directory, contract, *, expected_sha256=None,
+                         budget=None, scratch=None):
+    """Verify the archive before interpreting it, including on comparison restarts."""
+    if path is None:
+        raise ValueError("Historical comparison requires an archive")
+    path = Path(path)
+    before = path.stat()
+
+    def check_archive():
+        after = path.stat()
+        if (before.st_dev != after.st_dev or before.st_ino != after.st_ino
+                or before.st_size != after.st_size or before.st_mtime_ns != after.st_mtime_ns
+                or before.st_ctime_ns != after.st_ctime_ns):
+            raise ValueError(f"HISTORICAL_INPUT_HASH_MISMATCH: {operator}")
+
+    inputs = input_contract([path])
+    digest = inputs[0]["sha256"]
+    if expected_sha256 is not None and digest != expected_sha256:
+        raise ValueError(f"HISTORICAL_INPUT_HASH_MISMATCH: {operator}")
+    check_archive()
+    identity = dict(contract, algorithm="historical-normalization-v1",
+                    historical_sha256=digest, inputs=inputs)
+    return _map_records([path], directory, identity, historical_transform(operator),
+                        budget or WorkBudget(), scratch, check_input=check_archive)
+
+
+def _map_records(paths, directory, identity, transform, budget, scratch,
+                 record_start=0, record_stop=None, ordinal_offset=0, check_input=None):
+    algorithm = identity["algorithm"]
     with CheckpointStore(directory,identity) as store:
         if store.state["complete"]:
             return store.state
-        with store.database(scratch) as db:
+        with store.database(scratch) as db, vertex_cache(
+                transform in (decode_record, amplitude_record), decoded=True):
             db.executescript("""
                 CREATE TABLE IF NOT EXISTS output (input INTEGER, part INTEGER, payload TEXT,
                     PRIMARY KEY(input,part));
@@ -92,6 +128,8 @@ def map_records(paths, directory, contract, transform, *, algorithm, budget=None
             """)
             progress = dict(store.state["progress"] or dict(processed=record_start, accepted=0, rejected=0))
             def save():
+                if check_input:
+                    check_input()
                 store.snapshot(db,progress)
             for ordinal,payload in enumerate(lines_from_paths(paths),ordinal_offset+1):
                 if record_stop is not None and ordinal>record_stop:
@@ -106,6 +144,8 @@ def map_records(paths, directory, contract, transform, *, algorithm, budget=None
                 progress["accepted"] += len(output)
                 progress["rejected"] += not bool(output)
                 budget.boundary(save, progress=dict(stage=algorithm, **progress))
+            if check_input:
+                check_input()
             artifacts = {name:store.publish_lines(row[0] for row in db.execute(query))
                 for name,query in {
                     "output":"SELECT payload FROM output ORDER BY input,part",
@@ -126,7 +166,7 @@ def decode_record(line):
     # Structural/routing errors block; the known tensor-statistics correction
     # is retained as a concrete rejected-record witness.
     validate_completion(completion,check_vanishing=False)
-    zero = [i for i,t in enumerate(completion.terms) if t.safe_simplify() == 0]
+    zero = [i for i,t in enumerate(completion.terms) if vanishes(t)]
     evidence = dict(code="DECODED_VANISHING_VERTEX" if zero else "ACCEPTED",
                     topology=topology_key(completion), vanishing_term_indices=zero,
                     fingerprint=repr(signature[0]),signature=repr(signature),

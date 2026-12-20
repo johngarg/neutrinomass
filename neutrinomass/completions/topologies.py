@@ -4,6 +4,8 @@
 
 import os
 import ast
+from copy import deepcopy
+from functools import lru_cache
 from glob import glob
 from pathlib import Path
 import matplotlib.pyplot as plt
@@ -148,12 +150,8 @@ def eval_graph(graph: str):
     return G
 
 
-def get_topology_data(n_scalars, n_fermions):
-    """Returns a list of dictionaries with data from topology data files.
-
-    [{"partition": parition_string, "graph": graph_string, "img": image}]
-
-    """
+def topology_paths(n_scalars, n_fermions):
+    """Check all three inventories, in published order, without parsing graphs."""
     pattern = f"{n_scalars}s{n_fermions}f_*"
     partition_files = topology_files_by_stem(PARTITIONS, pattern)
     diagram_files = topology_files_by_stem(DIAGRAMS, pattern)
@@ -166,18 +164,37 @@ def get_topology_data(n_scalars, n_fermions):
     if file_stems != set(diagram_files) or file_stems != set(graph_files):
         raise Exception("Topology partitions, diagrams and graphs do not match.")
 
-    out = []
-    for canonical_name in sorted(file_stems, key=paper_topology_sort_key):
-        p = partition_files[canonical_name]
-        d = diagram_files[canonical_name]
-        g = graph_files[canonical_name]
-        topology = {}
-        partition_string = eval_partition(read_topology_file(p))
-        # img = plt.imread(d)
-        graph_string = eval_graph(read_topology_file(g))
+    return {
+        name: (partition_files[name], diagram_files[name], graph_files[name])
+        for name in sorted(file_stems, key=paper_topology_sort_key)
+    }
 
-        topology["partition"] = partition_string
-        topology["graph"] = graph_string
+
+@lru_cache(maxsize=16)
+def _selected_topology(partition, graph, stamps):
+    # Keep a pristine template. The caller owns a copy of every graph.
+    return eval_partition(read_topology_file(partition)), eval_graph(read_topology_file(graph))
+
+
+def _file_stamp(path):
+    stat = os.stat(path)
+    return stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns
+
+
+def get_topology_data(n_scalars, n_fermions, *, selected=None):
+    """Read fresh, independently mutable graphs for the requested topologies."""
+    out = []
+    for canonical_name, (p, d, g) in topology_paths(n_scalars, n_fermions).items():
+        if selected is not None and canonical_name != selected:
+            continue
+        topology = {}
+        if selected is None:
+            topology["partition"] = eval_partition(read_topology_file(p))
+            topology["graph"] = eval_graph(read_topology_file(g))
+        else:
+            partition, graph = _selected_topology(p, g, (_file_stamp(p), _file_stamp(g)))
+            topology["partition"] = partition
+            topology["graph"] = deepcopy(graph)
         # topology["diagram"] = img
         topology["topology"] = paper_topology_name(canonical_name)
         topology["canonical_topology"] = canonical_name

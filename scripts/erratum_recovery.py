@@ -106,7 +106,7 @@ def substitution_setup(reference,replica,recovered,unit,budget,contract):
 
 def generation_replica(config,reference,replica,unit,budget,contract):
     operator=config.get("recovery_operator","71p")
-    run_operator(operator,Path(config["historical"])/f"op_{operator}.dat",replica,contract,
+    run_operator(operator,None,replica,contract,
         assignment_size=config["assignment_size"],unit=unit,stage="local-reduction",
         resume=(replica/"plan.json").exists(),budget=budget,
         scratch=os.environ.get("SLURM_TMPDIR"))
@@ -189,10 +189,11 @@ def substitute(config,reference,replica,recovered_generation,unit,budget,contrac
         if not safe:raise ValueError("Substitution directory is not empty or has no resumable setup")
     compatibility=substitution_setup(reference,replica,recovered_generation,unit,budget,contract)
     operator=config.get("recovery_operator","71p")
+    old=json.loads((reference/"report.json").read_text())
     report=run_operator(operator,Path(config["historical"])/f"op_{operator}.dat",replica,contract,
+        expected_historical_sha256=old["historical"]["artifact"]["sha256"],
         assignment_size=config["assignment_size"],resume=True,budget=budget,
         scratch=os.environ.get("SLURM_TMPDIR"))
-    old=json.loads((reference/"report.json").read_text())
     if stable_report_data(old)!=stable_report_data(report):
         raise ValueError("SUBSTITUTION_CHANGED_SCIENTIFIC_REPORT")
     if compatibility["all_downstream_inputs_identical"]:
@@ -246,7 +247,7 @@ def main():
     contract=scientific_contract(provenance)
     # Pipeline adds these operator-specific fields before calling its stages.
     operator=config.get("recovery_operator","71p")
-    stage_contract=dict(contract,operator=operator,historical_sha256=digest_file(Path(config["historical"])/f"op_{operator}.dat"))
+    stage_contract=dict(contract,operator=operator)
     budget=WorkBudget(3300,fault_after=args.fault_after,checkpoint_seconds=args.checkpoint_seconds)
     if args.pause_after_pending_checkpoint:
         if args.kind!="reduction":parser.error("Pending-checkpoint instrumentation only applies to reduction")
@@ -265,6 +266,10 @@ def main():
             if args.kind=="generation":
                 result=generation_replica(config,args.reference,args.replica,args.unit,budget,contract)
             elif args.kind=="coverage":
+                digest=digest_file(Path(config["historical"])/f"op_{operator}.dat")
+                if digest != state(args.reference/"coverage")["contract"]["historical_sha256"]:
+                    raise ValueError(f"HISTORICAL_INPUT_HASH_MISMATCH: {operator}")
+                stage_contract["historical_sha256"]=digest
                 result=coverage_replica(args.reference,args.replica,args.unit,budget,stage_contract)
             elif args.kind=="reduction":
                 if args.unit!=0:parser.error("The global structural merge has unit index zero")

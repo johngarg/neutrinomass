@@ -58,3 +58,24 @@ def test_global_index_merges_relabelled_class_and_unions_filtered_status():
         second, added = index.add(completion, filtered=True)
         assert first == second and not added
         assert index.counts() == (1,1)
+
+
+def test_species_descriptors_match_explicit_charge_and_colour_orbits():
+    from sympy import Rational
+    from neutrinomass.completions.core import ComplexScalar, VectorLikeDiracFermion
+    from neutrinomass.database.global_equivalence import canonical_species_descriptor
+
+    for y in (0, Rational(-1, 3), Rational(1, 3)):
+        charges = {"y": y, "3b": 1}
+        for field in (ComplexScalar("X", "-c0 -c1 i0", charges=charges),
+                      VectorLikeDiracFermion("F", "u0 c0", charges=charges)):
+            states = [field, field.conj]
+            if isinstance(field, VectorLikeDiracFermion):
+                states += [field.dirac_partner(), field.dirac_partner().conj]
+            orbit = [(state.sm_irrep, tuple(sorted((k, str(v))
+                      for k, v in state.charges.items()))) for state in states]
+            for state in states:
+                assert canonical_species_descriptor(state)[1] == min(orbit, key=repr)
+                chosen = state.conj if state.y < 0 else state
+                assert make_completion([state], []).exotic_info()[state][1:] == (
+                    chosen.sm_irrep + tuple(sorted(chosen.charges.items())))

@@ -35,7 +35,7 @@ def verify_reference(reference):
 
 
 def load_reports(entries,*,expected=None,verify_artifacts=True):
-    """Validate coverage and all referenced bytes before accepting any totals."""
+    """Validate reports and generated artifacts. Raw inputs belong to model_comparison."""
     expected=set(operator_registry()) if expected is None else set(expected)
     if set(entries)!=expected:
         raise ValueError("CAMPAIGN_OPERATOR_INVENTORY_INCOMPLETE")
@@ -54,7 +54,6 @@ def load_reports(entries,*,expected=None,verify_artifacts=True):
             if verify_artifacts:
                 for artifact in report["artifacts"].values():
                     verify_reference(artifact)
-                verify_reference(report["historical"]["artifact"])
             plan=json.loads(verify_reference(report["stage_manifest"]["plan"]).read_text())
             if len(plan["units"])!=report["stage_manifest"]["generation_units"]:
                 raise ValueError("CAMPAIGN_GENERATION_PLAN_INCOMPLETE")
@@ -288,6 +287,17 @@ def global_reduction(reports,directory,contract,*,mode="all",filter_path=None,bu
         relation="global-lagrangian",budget=budget,scratch=scratch)
 
 
+def _comparison_hashes(reports, baseline):
+    """Both seeds and the published baseline must refer to the same archive."""
+    hashes = {}
+    for operator, seeds in reports.items():
+        expected = baseline["inputs"][operator]["sha256"]
+        if any(report["historical"]["artifact"]["sha256"] != expected for report in seeds.values()):
+            raise ValueError("HISTORICAL_BASELINE_INPUT_MISMATCH")
+        hashes[operator] = expected
+    return hashes
+
+
 def model_comparison(reports,published_path,baseline_path,baseline_models,directory,contract,
                      *,budget=None,scratch=None):
     baseline=json.loads(Path(baseline_path).read_text())
@@ -298,13 +308,19 @@ def model_comparison(reports,published_path,baseline_path,baseline_models,direct
         for line in lines_from_paths([path]):
             row=json.loads(line)
             registry[row["operator"]][published_model_key(row["fields"])]=tuple(row["fields"])
-    paths=[baseline_path,baseline_models,published_path]
+    hashes = _comparison_hashes(reports, baseline)
+    inputs = input_contract([baseline_path,baseline_models,published_path])
     for operator,seeds in sorted(reports.items()):
         report=seeds["0"]
-        if baseline["inputs"][operator]["sha256"]!=report["historical"]["artifact"]["sha256"]:
+        archive=report["historical"]["artifact"]
+        pair=input_contract([archive["path"],report["artifacts"]["democratic_models"]["path"]])
+        if pair[0]["sha256"] != hashes[operator]:
             raise ValueError("HISTORICAL_BASELINE_INPUT_MISMATCH")
-        paths.extend([report["historical"]["artifact"]["path"],report["artifacts"]["democratic_models"]["path"]])
-    identity=dict(contract,algorithm="campaign-model-comparison-v1",inputs=input_contract(paths))
+        if seeds["1"]["historical"]["artifact"]["path"] != archive["path"]:
+            verify_reference(seeds["1"]["historical"]["artifact"])
+        inputs.extend(pair)
+    identity=dict(contract,algorithm="campaign-model-comparison-v1",inputs=inputs,
+                  historical_hashes=hashes)
     directory=Path(directory)
     with CheckpointStore(directory/"inputs",identity) as store:
         if not store.state["complete"]:
@@ -410,6 +426,8 @@ def publish_summary(entries,directory,contract,baseline_reference,*,expected=Non
     global_counts={mode:completed_stage(directory/"globals"/mode/"reduction",contract)
                    for mode in ("all","published","species-aware")}
     baseline=json.loads(verify_reference(baseline_reference).read_text())
+    if comparison["contract"].get("historical_hashes") != _comparison_hashes(reports, baseline):
+        raise ValueError("FINALISATION_COMPARISON_INPUT_CHANGED")
     if (not baseline["passed"] or baseline["per_operator_differences"] or
             (full and (baseline["literal_unfiltered_models"],baseline["filtered_models"],
              baseline["historical_interaction_multisets"],baseline["historical_filtered_first_representative_lagrangians"])

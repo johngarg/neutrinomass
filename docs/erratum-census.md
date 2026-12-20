@@ -40,17 +40,86 @@ rules. These are historical baselines, not corrected census totals.
 15 global models, appearing in 40 entries of 27b/27d/29a/29b, had conjugate
 one-loop counterparts missed by the literal v10 lookup.
 
+## Generation performance
+
+Queue preparation builds the list of batches once per operator. It saves
+each seed's copy in `plan.json` and records its checksum in `prepared.json`.
+Each worker reads and verifies the plan the first time it handles that
+operator. It then looks up each batch by number, including for derivative
+operators and operators with several colour contractions. The worker
+checks that the file has not changed between batches. A new worker reads
+and verifies the saved plan again.
+
+Standalone commands still build the plan and check it against any saved
+copy. Both ways of running the code can generate and check completions
+without the historical database.
+
+For example, the first command below runs all the physics for operator 1
+without opening an archive. The second compares the saved results with
+the original database and writes a report. Run both with the same code
+and environment.
+
+```bash
+python census_operator.py 1 run/1 --stage global-lagrangians
+python census_operator.py 1 historical/op_1.dat run/1 --resume
+```
+
+The comparison computes the archive checksum before reading any records.
+Queue workers check it against the campaign manifest. For a standalone
+comparison, pass `--historical-sha256` to check against a known checksum.
+Without that option, the first comparison records the checksum and later
+resumes require the same contents. Use only a trusted archive.
+
+To compare a second archive without overwriting the first report, use
+`python census_operator.py 1 other/op_1.dat run/1 --resume --comparison-dir other-report/1`.
+The comparison reads the saved physics results from `run/1`. Keep that
+directory alongside the new report. Old plans that included the archive
+checksum still require certified reuse before switching producers.
+
+The campaign also checks each archive against both seed reports and
+the published baseline when comparing model lists. The final summary
+checks those saved checksums without reopening the archives.
+
+An unpruned regular range selects assignments before copying and labelling
+graphs. Canonical enumeration needs the earlier assignments to decide which
+representatives survive. The selected topology has a private graph copy.
+Generation can share products and allocated vertices within a unit, after
+the species allocator has run for that occurrence. The decoder uses separate
+bounded tables for read-only reconstructed tensors and interactions. Each
+record still undergoes the JSON round trip, validation and exact reduction.
+Cache keys preserve the ordered slots, index incidence, field statistics
+and charges. Matching also preserves the label map and conjugation.
+
+For gauge amplitudes without derivative placements, the pinned SymPy 1.2
+path canonicalises dummy pairs in slot order. Keep all minimal ties to
+detect sign cancellation, and contract metrics after the first canonical
+permutation. The general routine handles other versions, small products
+and unsupported symmetry groups. Tests compare signed results, including
+zeroes, with the original symbolic calculation.
+
+Use the pinned environment and `PYTHONHASHSEED=0` for current measurements.
+Compare ordered generation bytes, decoded output and evidence, structural
+representatives and signed amplitude evidence. For an interrupted run,
+concatenate generation chunks in sequence. Skipping repeated planning can
+change the names assigned to summed indices. Verify the renaming and compare the
+decoded completions exactly in both directions. Compare complete reports
+separately because they include merging, historical coverage and global
+interaction matching. A change of producer still requires explicit approval
+of any reused stages.
+
 ## Stages and continuations
 
 `census_operator.py` retains whole-operator invocation and uses the same
 staged implementation for generation, decoded validation, local/structural
-reduction, amplitudes, historical normalization/reduction, coverage and
-packaging. The persistent plan records stable topology/assignment ranges.
+reduction, amplitudes, global interaction matching, historical normalization
+and reduction, coverage and packaging. The saved plan records the diagram
+topologies and the field assignments for each batch.
 Use `--unit N` for generation units and `--stage-unit N` for amplitude or
 coverage shards; `--topology`, `--producer`, `--placement`, `--colour` and
 aligned assignment bounds can select generation ranges explicitly.
 
-Inside a one-CPU `sapphire` Slurm allocation under `punim0011`, for example:
+The frozen November checkout still takes the archive argument. This example
+uses one CPU in a `sapphire` Slurm allocation under `punim0011`.
 
 ```bash
 module purge

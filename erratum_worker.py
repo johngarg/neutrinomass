@@ -11,20 +11,24 @@ import traceback
 
 from neutrinomass.database.checkpoints import WorkBudget,BudgetExpired,atomic_json,digest_file
 from neutrinomass.database.provenance import runtime_provenance,scientific_contract
-from neutrinomass.database.planning import generation_plan
+from neutrinomass.database.planning import generation_plan, save_plan, load_prepared_plan
 from neutrinomass.database.pipeline import run_operator
 from neutrinomass.database.work_queue import WorkQueue,progress_signature
 
 
 def prepare(config,provenance):
     queue=WorkQueue(config["queue"])
-    historical=Path(config["historical"])
+    root=Path(config["root"])
+    contract=scientific_contract(provenance)
+    plan_hashes={str(seed):{} for seed in config["seeds"]}
     for operator in config["operators"]:
-        source=historical/f"op_{operator}.dat"
-        if digest_file(source)!=config["historical_hashes"][operator]:
-            raise ValueError(f"HISTORICAL_INPUT_HASH_MISMATCH: {operator}")
         plan=generation_plan(operator,config["assignment_size"])
         for seed in config["seeds"]:
+            # One preparation job queues both seeds. Each plan must name the
+            # seed of its consumer, regardless of the preparation process's seed.
+            path=root/f"seed-{seed}"/operator/"plan.json"
+            target=dict(contract,operator=operator,hash_seed=str(seed))
+            plan_hashes[str(seed)][operator]=save_plan(path,target,plan)
             identifiers=[]
             for ordinal in range(len(plan)):
                 identifier=f"{operator}/seed-{seed}/generation/{ordinal:08d}"
@@ -34,8 +38,9 @@ def prepare(config,provenance):
             # Explicitly runnable finalisation; no ephemeral afterok chain.
             queue.add(f"{operator}/seed-{seed}/finalise",dict(operator=operator,unit=None,stage="all"),
                 phase=config["phase"],seed=seed,dependencies=identifiers)
-    atomic_json(Path(config["root"])/"prepared.json",dict(
+    atomic_json(root/"prepared.json",dict(
         source_commit=provenance["source_commit"],config_sha256=config["_sha256"],
+        assignment_size=config["assignment_size"],plan_sha256=plan_hashes,
         operators=config["operators"],seeds=config["seeds"],queue=queue.summary()))
 
 
@@ -45,6 +50,15 @@ def work(config,provenance,*,seconds=5400):
     seed=int(os.environ["PYTHONHASHSEED"])
     deadline=time.monotonic()+seconds
     contract=scientific_contract(provenance)
+    root=Path(config["root"])
+    prepared=json.loads((root/"prepared.json").read_text())
+    if (prepared["config_sha256"] != config["_sha256"]
+            or prepared["source_commit"] != contract["source_commit"]
+            or prepared.get("assignment_size") != config["assignment_size"]
+            or contract["hash_seed"] != str(seed)):
+        raise ValueError("Incompatible queue preparation")
+    plan_hashes=prepared["plan_sha256"][str(seed)]
+    plans={}
     scratch=Path(os.environ.get("SLURM_TMPDIR",os.environ.get("TMPDIR","/tmp")))/f"erratum-{worker}"
     scratch.mkdir(parents=True,exist_ok=True)
     while deadline-time.monotonic()>300:
@@ -53,17 +67,23 @@ def work(config,provenance,*,seconds=5400):
             break
         payload=selected["payload"]
         operator=payload["operator"]
-        output=Path(config["root"])/f"seed-{seed}"/operator
+        output=root/f"seed-{seed}"/operator
         budget=WorkBudget(min(3300,deadline-time.monotonic()))
         budget.scratch_root=scratch
         try:
             with budget.signals():
-                result=run_operator(operator,Path(config["historical"])/f"op_{operator}.dat",
+                if operator not in plans:
+                    plans[operator]=load_prepared_plan(output/"plan.json",plan_hashes[operator])
+                historical = expected = None
+                if payload["unit"] is None:
+                    historical = Path(config["historical"])/f"op_{operator}.dat"
+                    expected = config["historical_hashes"][operator]
+                    if not expected:
+                        raise ValueError(f"MISSING_HISTORICAL_HASH: {operator}")
+                result=run_operator(operator,historical,
                     output,contract,unit=payload["unit"],stage=payload["stage"],
-                    # Queue ownership already authorizes continuation. Another
-                    # worker may publish the shared plan while this one starts.
-                    assignment_size=config["assignment_size"],resume=True,
-                    budget=budget,scratch=scratch)
+                    resume=True,prepared_plan=plans[operator],
+                    budget=budget,scratch=scratch,expected_historical_sha256=expected)
         except BudgetExpired:
             owned=(output if payload["unit"] is None else
                    output/"units"/f"{payload['unit']:08d}")

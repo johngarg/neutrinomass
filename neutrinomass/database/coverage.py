@@ -2,6 +2,8 @@
 
 from pathlib import Path
 
+from neutrinomass.completions.vertex_cache import vertex_cache
+
 from neutrinomass.completions.completions import are_equivalent_completions, exact_completion_bucket_key
 from neutrinomass.completions.amplitudes import audit_amplitude_symmetrisation
 from neutrinomass.completions.routing import InvalidMomentumGraph
@@ -12,6 +14,7 @@ from neutrinomass.database.serialization import loads_completion
 from neutrinomass.database.rebuild import validate_completion, _invalid_historical_class
 
 
+@vertex_cache(decoded=True)
 def build_coverage_index(exact_paths,directory,contract,*,budget=None,scratch=None):
     budget=budget or WorkBudget()
     identity=dict(contract,algorithm="coverage-index-v1",exact=input_contract(exact_paths))
@@ -33,6 +36,7 @@ def build_coverage_index(exact_paths,directory,contract,*,budget=None,scratch=No
             return store.state
 
 
+@vertex_cache(decoded=True)
 def historical_coverage(exact_paths, historical_paths, directory, contract, *, budget=None, scratch=None,
                         record_start=0,record_stop=None,index_path=None,ordinal_offset=0):
     exact_paths, historical_paths = tuple(exact_paths), tuple(historical_paths)

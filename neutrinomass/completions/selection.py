@@ -2,6 +2,7 @@
 
 from contextlib import contextmanager
 from contextvars import ContextVar
+from itertools import islice
 
 _selection = ContextVar("generation_selection", default=None)
 
@@ -13,6 +14,21 @@ def generation_selection(selection, boundary=None):
         yield
     finally:
         _selection.reset(token)
+
+
+def selected_topology():
+    active = _selection.get()
+    return active[0].get("topology") if active else None
+
+
+def assignment_range(assignments):
+    """Slice enumerated assignments in place, keeping their original ordinals."""
+    active = _selection.get()
+    if active is None:
+        return assignments
+    selection = active[0]
+    return islice(assignments, selection.get("assignment_start", 0),
+                  selection.get("assignment_stop"))
 
 
 def selected_partition_family(topology, colour):

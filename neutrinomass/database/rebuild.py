@@ -43,6 +43,7 @@ from neutrinomass.completions.routing import (
     InvalidMomentumGraph, local_fermion_numerator, validate_routes,
 )
 from neutrinomass.completions.equivalence import clear_interaction_graph_cache
+from neutrinomass.completions.vertex_cache import vanishes
 from neutrinomass.completions.fingerprints import (
     completion_fingerprint,
     democratic_model_fingerprint,
@@ -169,9 +170,7 @@ def model_strings(completion):
 
 def validate_completion(completion, *, check_vanishing=True):
     exotic_species(completion)
-    if check_vanishing and any(
-        term.safe_simplify() == 0 for term in completion.terms
-    ):
+    if check_vanishing and any(vanishes(term) for term in completion.terms):
         raise ValueError("vanishing UV interaction")
     if any(
         not is_singlet(term)

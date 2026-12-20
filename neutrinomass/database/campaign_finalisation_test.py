@@ -20,7 +20,9 @@ from neutrinomass.database.global_equivalence import species_descriptors
 
 
 def test_complete_controls_have_exact_seed_proof_and_recoverable_filter_index(tmp_path):
-    historical=Path(__file__).resolve().parents[2]/"tests/fixtures/historical/op_1.dat"
+    historical=tmp_path/"op_1.dat"
+    source=Path(__file__).resolve().parents[2]/"tests/fixtures/historical/op_1.dat"
+    historical.write_bytes(source.read_bytes())
     entries={"1":{}}
     for seed in (0,1):
         root=tmp_path/f"seed-{seed}"
@@ -28,6 +30,7 @@ def test_complete_controls_have_exact_seed_proof_and_recoverable_filter_index(tm
         entries["1"][str(seed)]=dict(path=str(root/"report.json"),sha256=digest_file(root/"report.json"))
     with pytest.raises(ValueError,match="INVENTORY_INCOMPLETE"):
         load_reports(entries)
+    historical.unlink()
     reports=load_reports(entries,expected={"1"})
     assert verify_seeds(reports,tmp_path/"seed-agreement",{})[0]["physical_classes"]==3
     filtered=published_filter(reports,tmp_path/"published",{})
@@ -58,7 +61,12 @@ def test_complete_controls_have_exact_seed_proof_and_recoverable_filter_index(tm
     old_models.write_text("\n".join(rows[:-1])+"\n")
     baseline=tmp_path/"baseline.json"
     baseline.write_text(json.dumps(dict(passed=True,per_operator_differences={},
-        inputs={"1":dict(sha256=digest_file(historical))})))
+        inputs={"1":dict(sha256=digest_file(source))})))
+    historical.write_bytes(b"changed")
+    with pytest.raises(ValueError,match="HISTORICAL_BASELINE_INPUT_MISMATCH"):
+        model_comparison(reports,artifact_path(tmp_path/"published",filtered),baseline,old_models,
+                         tmp_path/"comparison",{})
+    historical.write_bytes(source.read_bytes())
     comparison=model_comparison(reports,artifact_path(tmp_path/"published",filtered),baseline,old_models,
                                 tmp_path/"comparison",{})
     differences=list(map(json.loads,lines_from_paths([artifact_path(tmp_path/"comparison/differences",comparison)])))
@@ -70,6 +78,7 @@ def test_complete_controls_have_exact_seed_proof_and_recoverable_filter_index(tm
     replay=historical_counting_replay(reports,artifact_path(tmp_path/"published",filtered),tmp_path/"historical-replay",{})
     assert replay["progress"]["interaction_multisets"]==3
     assert replay["progress"]["filtered_first_representative_lagrangians"]==3
+    historical.unlink()
     summary=publish_summary(entries,tmp_path,{},dict(path=str(baseline),sha256=digest_file(baseline)),expected={"1"})
     assert summary["complete_census"] is False
     assert summary["global_interaction_lagrangians"]==summary["global_species_multisets"]==3
@@ -77,6 +86,7 @@ def test_complete_controls_have_exact_seed_proof_and_recoverable_filter_index(tm
     assert summary["low_scale_genuineness_proved"] is False
     with pytest.raises(ValueError,match="INVENTORY_INCOMPLETE"):
         publish_summary(entries,tmp_path,{},dict(path=str(baseline),sha256=digest_file(baseline)))
+    historical.write_bytes(source.read_bytes())
     from scripts.finalise_erratum import run
     manifest=dict(entries=entries,producer_commit=None,
         baseline=dict(path=str(baseline),sha256=digest_file(baseline)),

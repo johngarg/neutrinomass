@@ -83,7 +83,7 @@ def test_execution_retains_scoped_stage_reuse_and_starts_with_one_worker(tmp_pat
     manifest=prepare_reuse(reference(approval),destination,dict(source_commit='tested'))
     gate=tmp_path/'gate.json';atomic_json(gate,dict(passed=True,producer_commit='tested'))
     ledger=tmp_path/'ledger.json';atomic_json(ledger,dict(production_gate=reference(gate)))
-    config=tmp_path/'config.json';atomic_json(config,dict(source_commit='tested',ledger=str(ledger),root=str(destination),historical=str(historical)))
+    config=tmp_path/'config.json';atomic_json(config,dict(source_commit='tested',ledger=str(ledger),root=str(destination),historical=str(tmp_path/'unmounted')))
     baseline=tmp_path/'baseline.json';atomic_json(baseline,dict(passed=True,inputs={'1':reference(historical/'op_1.dat')}))
     models=tmp_path/'models.jsonl';models.write_text('baseline\n')
     path=prepare(config,reference(baseline),reference(models),destination,{},expected={'1'},reused=set(),
@@ -93,3 +93,4 @@ def test_execution_retains_scoped_stage_reuse_and_starts_with_one_worker(tmp_pat
     assert result['production_config']['worker_limit']==1
     assert result['production_config']['reuse_manifest']==manifest['path']
     assert result['production_config']['operators']==['1']
+    assert result['production_config']['historical_hashes']['1']==reference(historical/'op_1.dat')['sha256']

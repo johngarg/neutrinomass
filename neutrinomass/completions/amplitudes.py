@@ -21,6 +21,7 @@ from neutrinomass.completions.completions import (
     weak_compositions,
 )
 from neutrinomass.completions.equivalence import field_label_parts
+from neutrinomass.completions.contractions import simplify_amplitude
 from neutrinomass.tensormethod.core import Index, IndexedField, Operator, delta
 
 
@@ -594,9 +595,8 @@ def audit_amplitude_symmetrisation(completion):
         total = 0
         witness = ""
         for placement, coefficient in sorted(polynomial.items()):
-            amplitude = induced_amplitude_operator(
-                completion, dict(placement)
-            ).safe_simplify()
+            induced = induced_amplitude_operator(completion, dict(placement))
+            amplitude = induced.safe_simplify() if placement else simplify_amplitude(induced)
             if amplitude != 0 and not witness:
                 witness = str(amplitude)
             total += coefficient * amplitude

@@ -54,7 +54,6 @@ def verify_reuse(report_path,operator,seed,producer,historical_hash,validator,ga
         raise ValueError("REUSE_REPORT_SCIENTIFIC_IDENTITY_MISMATCH")
     if report["historical"]["artifact"]["sha256"]!=historical_hash:
         raise ValueError("REUSE_HISTORICAL_INPUT_CHANGED")
-    verify(report["historical"]["artifact"])
     for artifact in report["artifacts"].values():verify(artifact)
     plan=json.loads(verify(report["stage_manifest"]["plan"]).read_text())
     base=plan["contract"]
@@ -70,6 +69,9 @@ def verify_reuse(report_path,operator,seed,producer,historical_hash,validator,ga
         data=json.loads(checkpoint.read_text())
         if not data["complete"] or any(data["contract"].get(k)!=v for k,v in base.items()):
             raise ValueError("REUSE_STAGE_INCOMPATIBLE")
+        if (checkpoint.relative_to(root).parts[0] in {"historical","historical-reduction","coverage","publication"}
+                and data["contract"].get("historical_sha256")!=historical_hash):
+            raise ValueError("REUSE_HISTORICAL_INPUT_CHANGED")
         with CheckpointStore(checkpoint.parent,data["contract"]):pass
         stages.append(dict(stage=str(checkpoint.parent.relative_to(root)),checkpoint=reference(checkpoint),
             producer=base,validator=validator,reuse=True,code="IDENTICAL_PRODUCER_AND_VERIFIED_FULL_RUN"))
@@ -106,9 +108,8 @@ def prepare(config_path,baseline,baseline_models,destination,validator,*,expecte
             retained.add((relative.parts[1],relative.parts[0].split('-')[1]))
     entries={};reuse={};hashes={}
     for operator in sorted(inventory):
-        path=Path(config["historical"])/f"op_{operator}.dat"
+        # Carry forward the expected value. Only a comparison needs the archive.
         hashes[operator]=historical["inputs"][operator]["sha256"]
-        if digest_file(path)!=hashes[operator]:raise ValueError("EXECUTION_HISTORICAL_INPUT_CHANGED")
         entries[operator]={};reuse[operator]={}
         for seed in (0,1):
             if operator in reused:
