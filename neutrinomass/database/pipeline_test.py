@@ -23,21 +23,8 @@ def test_complete_staged_operator_matches_recovered_run(tmp_path):
     assert run_operator("1",historical,tmp_path/"resumed",contract,assignment_size=2,resume=True) == recovered
 
 
-def test_worker_reuses_only_matching_plans(tmp_path, monkeypatch):
-    from neutrinomass.database import pipeline
-    from unittest.mock import Mock
-
-    generate = Mock(wraps=pipeline.generation_plan)
-    monkeypatch.setattr(pipeline, "generation_plan", generate)
-    worker = pipeline.WorkerInputs()
-    plan = worker.plan("1", 2, selected=True)
-    assert worker.plan("1", 2, selected=True) is plan
-    assert generate.call_count == 1
-    worker.plan("1", 4, selected=True)
-    worker.plan("1", 4, selected=False)
-    assert generate.call_count == 3
-
-    options = dict(inputs=worker, stage="generation", unit=0, resume=True)
+def test_standalone_resume_checks_existing_plan(tmp_path):
+    options = dict(stage="generation", unit=0, resume=True)
     run_operator("1", None, tmp_path, {}, **options)
     (tmp_path/"plan.json").write_text("{}")
     with pytest.raises(ValueError, match="Incompatible operator execution plan"):
@@ -51,7 +38,7 @@ def test_archive_is_only_required_by_comparison(tmp_path, monkeypatch):
     missing = tmp_path/"missing.dat"
     source = Path(__file__).resolve().parents[2]/"tests/fixtures/historical/op_1.dat"
     expected = pipeline.digest_file(source)
-    options = dict(resume=True, inputs=pipeline.WorkerInputs(), assignment_size=2)
+    options = dict(resume=True, assignment_size=2)
     with pytest.raises(BudgetExpired):
         run_operator("1", None, root, {}, stage="generation", budget=WorkBudget(fault_after=1), **options)
     for stage in ("generation", "decoded", "local-reduction", "structural", "amplitudes", "global-lagrangians"):

@@ -42,11 +42,17 @@ one-loop counterparts missed by the literal v10 lookup.
 
 ## Generation performance
 
-The worker can generate and check completions without the historical
-database. It remembers the last generation plan for regular operators
-with one colour structure. Other plans can allocate new indices, so the
-worker rebuilds them. Every batch still checks the saved plan and its
-checkpoints.
+Queue preparation builds the list of batches once per operator. It saves
+each seed's copy in `plan.json` and records its checksum in `prepared.json`.
+Each worker reads and verifies the plan the first time it handles that
+operator. It then looks up each batch by number, including for derivative
+operators and operators with several colour contractions. The worker
+checks that the file has not changed between batches. A new worker reads
+and verifies the saved plan again.
+
+Standalone commands still build the plan and check it against any saved
+copy. Both ways of running the code can generate and check completions
+without the historical database.
 
 For example, the first command below runs all the physics for operator 1
 without opening an archive. The second compares the saved results with
@@ -94,8 +100,8 @@ zeroes, with the original symbolic calculation.
 Use the pinned environment and `PYTHONHASHSEED=0` for current measurements.
 Compare ordered generation bytes, decoded output and evidence, structural
 representatives and signed amplitude evidence. For an interrupted run,
-concatenate generation chunks in sequence. Fresh dummy names can differ
-when allocator histories differ. Verify the renaming and compare the
+concatenate generation chunks in sequence. Skipping repeated planning can
+change the names assigned to summed indices. Verify the renaming and compare the
 decoded completions exactly in both directions. Compare complete reports
 separately because they include merging, historical coverage and global
 interaction matching. A change of producer still requires explicit approval

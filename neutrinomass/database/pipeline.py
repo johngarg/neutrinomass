@@ -10,7 +10,7 @@ import tempfile
 import time
 
 from neutrinomass.database.checkpoints import CheckpointStore, WorkBudget, digest_file, atomic_json
-from neutrinomass.database.planning import generation_plan
+from neutrinomass.database.planning import generation_plan, plan_identity, save_plan
 from neutrinomass.database.validated_reuse import reference as reuse_reference
 from neutrinomass.database.stages import (
     generate_unit,map_records,output_paths,decode_record,amplitude_record,normalize_historical,
@@ -72,27 +72,9 @@ def digest_strings(values,*,sort=False):
     return digest.hexdigest()
 
 
-class WorkerInputs:
-    """Keep one reusable generation plan across consecutive queue claims."""
-
-    def __init__(self):
-        self._plan_key = None
-        self._plan = None
-
-    def plan(self, name, size, *, selected):
-        if selected and self._plan_key == (name, size):
-            return self._plan
-        plan = generation_plan(name, size)
-        # Planning multiple colours allocates a fresh dummy index. Preserve
-        # that allocation sequence, and all derivative placement work.
-        if plan and plan[0]["producer"] == "regular" and plan[-1]["colour"] == 0:
-            self._plan_key, self._plan = (name, size), plan
-        return plan
-
-
 def run_operator(operator_name,historical_path,output_dir,contract,*,budget=None,scratch=None,
                  assignment_size=256,stage="all",unit=None,resume=False,stage_unit=None,
-                 inputs=None,expected_historical_sha256=None,comparison_dir=None):
+                 prepared_plan=None,expected_historical_sha256=None,comparison_dir=None):
     """Execute stable work, then publish only a fully closed historical audit.
 
     ``unit`` is a zero-based index into the persisted generation plan. A
@@ -108,24 +90,26 @@ def run_operator(operator_name,historical_path,output_dir,contract,*,budget=None
     root=Path(output_dir)
     operator=operator_registry()[operator_name]
     order=operator_strip_derivs(operator.operator)["n_derivs"] if operator_kind(operator_name)==DERIVATIVE_KIND else 0
-    plan = (generation_plan(operator_name, assignment_size) if inputs is None else
-            inputs.plan(operator_name, assignment_size, selected=unit is not None))
     contract=dict(contract,operator=operator_name)
     plan_path=root/"plan.json"
-    if plan_path.exists():
-        if not resume:
+    if prepared_plan is None:
+        # Standalone callers have no queue manifest to authenticate the plan.
+        if plan_path.exists() and not resume:
             raise ValueError("Existing staged work requires --resume")
-        if json.loads(plan_path.read_text()) != dict(contract=contract,units=plan):
-            raise ValueError("Incompatible operator execution plan")
+        plan=generation_plan(operator_name,assignment_size)
+        plan_sha256=save_plan(plan_path,contract,plan)
+        identity=plan_identity(plan_path)
     else:
-        atomic_json(plan_path,dict(contract=contract,units=plan))
+        document, identity, plan_sha256 = prepared_plan
+        if not resume or document["contract"] != contract or plan_identity(plan_path) != identity:
+            raise ValueError("Incompatible operator execution plan")
+        plan=document["units"]
     ranking=dict(representative_rank=amplitude_survival_rank,maximum_rank=1) if order and unique_multi_derivative_projection(operator) is not None else {}
     decoded_paths,local_paths,generation_states,decode_states=[],[],[],[]
     if unit is not None and (stage not in {"all","generation","decoded","local-reduction"} or unit not in range(len(plan))):
         raise ValueError("Unit selection only applies to a valid generation-plan unit")
-    for i,selection in enumerate(plan):
-        if unit is not None and unit != i:
-            continue
+    for i in (range(len(plan)) if unit is None else (unit,)):
+        selection=plan[i]
         base=root/"units"/f"{i:08d}"
         generated=generate_unit(operator_name,selection,base/"generation",contract,budget=budget)
         generation_states.append(generated)
@@ -257,6 +241,9 @@ def run_operator(operator_name,historical_path,output_dir,contract,*,budget=None
             model_artifact=store.publish_file(model_path,suffix=".jsonl")
         def reference(path):
             return dict(path=str(Path(path).resolve()),sha256=digest_file(path))
+        if plan_identity(plan_path) != identity:
+            raise ValueError("Generation plan changed during finalisation")
+        plan_reference = dict(path=str(plan_path.resolve()), sha256=plan_sha256)
         physical=stats["exact_classes"];raw=stats["generator"]
         amplitude_report=dict(input_records=amplitude["progress"]["processed"],
             surviving_records=amplitude["progress"]["accepted"],rejected_records=amplitude["progress"]["rejected"],
@@ -291,7 +278,7 @@ def run_operator(operator_name,historical_path,output_dir,contract,*,budget=None
                 historical_classes=reference(historical_exact),historical_coverage=reference(artifact_path(comparison/"coverage",coverage)),
                 global_lagrangians=reference(artifact_path(root/"global-lagrangians",global_classes))),
             stage_manifest=dict(reuse_manifest=reuse_reference(),
-                plan=reference(plan_path),generation_units=len(plan),
+                plan=plan_reference,generation_units=len(plan),
                 topologies=sorted({u["topology"] for u in plan}),contract=contract))
         path=store.directory/".report.json"
         atomic_json(path,report)
