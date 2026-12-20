@@ -37,10 +37,14 @@ def write_report(path, report):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("operator", choices=sorted(operator_registry()))
-    parser.add_argument("historical_path", type=Path)
+    parser.add_argument("historical_path", type=Path, nargs="?",
+                        help="Historical archive, required only for comparison and publication")
     parser.add_argument("output_dir", type=Path)
+    parser.add_argument("--comparison-dir", type=Path,
+                        help="Keep a separate comparison and report for these generation results")
+    parser.add_argument("--historical-sha256", help="Expected archive checksum for comparison")
     parser.add_argument("--report", type=Path)
-    parser.add_argument("--stage",choices=("all","generation","decoded","local-reduction","structural","amplitudes","historical","coverage","package"),default="all")
+    parser.add_argument("--stage",choices=("all","generation","decoded","local-reduction","structural","amplitudes","global-lagrangians","historical","coverage","package"),default="all")
     parser.add_argument("--unit",type=int,help="Stable zero-based generation-plan unit")
     parser.add_argument("--stage-unit",type=int,help="Stable 128-class amplitude or historical-coverage shard")
     parser.add_argument("--topology",help="Select matching topology units from the stable plan")
@@ -58,6 +62,8 @@ def main():
     parser.add_argument("--fault-after",type=int,help="Validation only: checkpoint and exit after N safe boundaries")
     parser.add_argument("--require-slurm",action="store_true")
     args = parser.parse_args()
+    if args.stage in {"all","historical","coverage","package"} and args.unit is None and args.historical_path is None:
+        parser.error("Provide historical_path for comparison or choose a generation stage such as --stage amplitudes")
     if args.require_slurm and not os.environ.get("SLURM_JOB_ID"):
         parser.error("Computations on Spartan require a Slurm allocation")
     budget=WorkBudget(args.time_budget,fault_after=args.fault_after)
@@ -88,6 +94,7 @@ def main():
             for count,unit in enumerate(selected):
                 report = census_operator(
                     args.operator,args.historical_path,args.output_dir,
+                    comparison_dir=args.comparison_dir,expected_historical_sha256=args.historical_sha256,
                     hash_seed=os.environ.get("PYTHONHASHSEED", ""),
                     stage=args.stage,unit=unit,assignment_size=args.assignment_size,
                     stage_unit=args.stage_unit,

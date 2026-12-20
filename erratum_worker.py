@@ -18,11 +18,7 @@ from neutrinomass.database.work_queue import WorkQueue,progress_signature
 
 def prepare(config,provenance):
     queue=WorkQueue(config["queue"])
-    historical=Path(config["historical"])
     for operator in config["operators"]:
-        source=historical/f"op_{operator}.dat"
-        if digest_file(source)!=config["historical_hashes"][operator]:
-            raise ValueError(f"HISTORICAL_INPUT_HASH_MISMATCH: {operator}")
         plan=generation_plan(operator,config["assignment_size"])
         for seed in config["seeds"]:
             identifiers=[]
@@ -45,7 +41,7 @@ def work(config,provenance,*,seconds=5400):
     seed=int(os.environ["PYTHONHASHSEED"])
     deadline=time.monotonic()+seconds
     contract=scientific_contract(provenance)
-    inputs=WorkerInputs(config["historical_hashes"])
+    inputs=WorkerInputs()
     scratch=Path(os.environ.get("SLURM_TMPDIR",os.environ.get("TMPDIR","/tmp")))/f"erratum-{worker}"
     scratch.mkdir(parents=True,exist_ok=True)
     while deadline-time.monotonic()>300:
@@ -59,12 +55,18 @@ def work(config,provenance,*,seconds=5400):
         budget.scratch_root=scratch
         try:
             with budget.signals():
-                result=run_operator(operator,Path(config["historical"])/f"op_{operator}.dat",
+                historical = expected = None
+                if payload["unit"] is None:
+                    historical = Path(config["historical"])/f"op_{operator}.dat"
+                    expected = config["historical_hashes"][operator]
+                    if not expected:
+                        raise ValueError(f"MISSING_HISTORICAL_HASH: {operator}")
+                result=run_operator(operator,historical,
                     output,contract,unit=payload["unit"],stage=payload["stage"],
                     # Queue ownership already authorizes continuation. Another
                     # worker may publish the shared plan while this one starts.
                     assignment_size=config["assignment_size"],resume=True,
-                    budget=budget,scratch=scratch,inputs=inputs)
+                    budget=budget,scratch=scratch,inputs=inputs,expected_historical_sha256=expected)
         except BudgetExpired:
             owned=(output if payload["unit"] is None else
                    output/"units"/f"{payload['unit']:08d}")

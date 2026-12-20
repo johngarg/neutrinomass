@@ -83,6 +83,39 @@ def map_records(paths, directory, contract, transform, *, algorithm, budget=None
         identity["record_range"]=[record_start,record_stop]
     if ordinal_offset:
         identity["ordinal_offset"]=ordinal_offset
+    return _map_records(paths,directory,identity,transform,budget,scratch,
+                        record_start,record_stop,ordinal_offset)
+
+
+def normalize_historical(operator, path, directory, contract, *, expected_sha256=None,
+                         budget=None, scratch=None):
+    """Verify the archive before interpreting it, including on comparison restarts."""
+    if path is None:
+        raise ValueError("Historical comparison requires an archive")
+    path = Path(path)
+    before = path.stat()
+
+    def check_archive():
+        after = path.stat()
+        if (before.st_dev != after.st_dev or before.st_ino != after.st_ino
+                or before.st_size != after.st_size or before.st_mtime_ns != after.st_mtime_ns
+                or before.st_ctime_ns != after.st_ctime_ns):
+            raise ValueError(f"HISTORICAL_INPUT_HASH_MISMATCH: {operator}")
+
+    inputs = input_contract([path])
+    digest = inputs[0]["sha256"]
+    if expected_sha256 is not None and digest != expected_sha256:
+        raise ValueError(f"HISTORICAL_INPUT_HASH_MISMATCH: {operator}")
+    check_archive()
+    identity = dict(contract, algorithm="historical-normalization-v1",
+                    historical_sha256=digest, inputs=inputs)
+    return _map_records([path], directory, identity, historical_transform(operator),
+                        budget or WorkBudget(), scratch, check_input=check_archive)
+
+
+def _map_records(paths, directory, identity, transform, budget, scratch,
+                 record_start=0, record_stop=None, ordinal_offset=0, check_input=None):
+    algorithm = identity["algorithm"]
     with CheckpointStore(directory,identity) as store:
         if store.state["complete"]:
             return store.state
@@ -95,6 +128,8 @@ def map_records(paths, directory, contract, transform, *, algorithm, budget=None
             """)
             progress = dict(store.state["progress"] or dict(processed=record_start, accepted=0, rejected=0))
             def save():
+                if check_input:
+                    check_input()
                 store.snapshot(db,progress)
             for ordinal,payload in enumerate(lines_from_paths(paths),ordinal_offset+1):
                 if record_stop is not None and ordinal>record_stop:
@@ -109,6 +144,8 @@ def map_records(paths, directory, contract, transform, *, algorithm, budget=None
                 progress["accepted"] += len(output)
                 progress["rejected"] += not bool(output)
                 budget.boundary(save, progress=dict(stage=algorithm, **progress))
+            if check_input:
+                check_input()
             artifacts = {name:store.publish_lines(row[0] for row in db.execute(query))
                 for name,query in {
                     "output":"SELECT payload FROM output ORDER BY input,part",

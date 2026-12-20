@@ -71,7 +71,8 @@ def execute(stage,settings,budget):
         if os.environ.get('PYTHONHASHSEED')!=str(seed):raise ValueError('REPAIR_PILOT_PROCESS_SEED_CHANGED')
         with approved_reuse(verified(spec['reuse_manifest']),source_commit=p['source_commit']):
             return run_operator('71p',Path(config['historical'])/'op_71p.dat',Path(s['destination'])/f'seed-{seed}'/'71p',
-                scientific_contract(p),resume=True,assignment_size=config['assignment_size'],budget=budget)
+                scientific_contract(p),resume=True,assignment_size=config['assignment_size'],budget=budget,
+                expected_historical_sha256=config['historical_hashes']['71p'])
     if stage=='execution':
         admission=json.loads(verified(spec['admission']).read_text())
         if not admission['passed'] or admission['gate']!=dict(spec['gate'],producer_commit=p['source_commit']):

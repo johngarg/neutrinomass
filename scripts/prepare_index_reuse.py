@@ -42,6 +42,9 @@ def _prepare(approval_reference,destination,producer,boundary=None):
         if plan['units']!=generation_plan(name,approval['assignment_size']):
             raise ValueError('REUSE_PLAN_CHANGED: '+name)
         new_plan=translate(plan,old,new,producer['source_commit'])
+        # Older plans included the archive even for stages that never read it.
+        # Change only the approved target. Original evidence stays immutable.
+        new_plan['contract'].pop('historical_sha256',None)
         # Pins and all scientific-contract fields must agree, not merely source.
         for key,value in producer.items():
             if key!='hash_seed' and new_plan['contract'].get(key)!=value:
@@ -76,9 +79,12 @@ def _prepare(approval_reference,destination,producer,boundary=None):
                 raise ValueError('REUSE_DESTINATION_CHANGED')
             if not copied_manifest.exists():
                 temporary=target/'.reuse-checkpoint.tmp';shutil.copyfile(source,temporary);os.replace(temporary,copied_manifest)
+            target_contract=translate(state['contract'],old,new,producer['source_commit'])
+            if Path(relative).parts[0] in {'units','structural','amplitudes','global-lagrangians'}:
+                target_contract.pop('historical_sha256',None)
             entries[str(target)]=dict(checkpoint=reference,
                 original_source_commit=state['contract']['source_commit'],
-                target_contract=translate(state['contract'],old,new,producer['source_commit']),
+                target_contract=target_contract,
                 reason=item['reason'])
             if boundary:boundary(dict(verified_stages=len(entries),operator=name,seed=seed,stage=relative))
         operators.append(dict(operator=name,seed=seed,stages=len(approved)))

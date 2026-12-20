@@ -1,3 +1,4 @@
+import json
 from pathlib import Path
 import pytest
 
@@ -22,43 +23,91 @@ def test_complete_staged_operator_matches_recovered_run(tmp_path):
     assert run_operator("1",historical,tmp_path/"resumed",contract,assignment_size=2,resume=True) == recovered
 
 
-def test_worker_rechecks_archive_and_plan(tmp_path, monkeypatch):
+def test_worker_reuses_only_matching_plans(tmp_path, monkeypatch):
     from neutrinomass.database import pipeline
     from unittest.mock import Mock
 
-    source = tmp_path / "input.dat"
-    source.write_bytes(b"first")
-    expected = {"1": pipeline.digest_file(source)}
-    for name in ("generation_plan", "digest_file"):
-        monkeypatch.setattr(pipeline, name, Mock(wraps=getattr(pipeline, name)))
-    worker = pipeline.WorkerInputs(expected)
-    for _ in range(2):
-        worker.prepare("1", source, 2, selected=True)
-    assert pipeline.generation_plan.call_count == pipeline.digest_file.call_count == 1
-    worker.prepare("1", source, 4, selected=True)
-    assert pipeline.generation_plan.call_count == 2
-    worker.prepare("1", source, 4, selected=False)
-    assert pipeline.digest_file.call_count == 2
-    pipeline.WorkerInputs(expected).prepare("1", source, 4, selected=True)
-    assert pipeline.digest_file.call_count == 3
+    generate = Mock(wraps=pipeline.generation_plan)
+    monkeypatch.setattr(pipeline, "generation_plan", generate)
+    worker = pipeline.WorkerInputs()
+    plan = worker.plan("1", 2, selected=True)
+    assert worker.plan("1", 2, selected=True) is plan
+    assert generate.call_count == 1
+    worker.plan("1", 4, selected=True)
+    worker.plan("1", 4, selected=False)
+    assert generate.call_count == 3
 
-    replacement = tmp_path / "new"
-    replacement.write_bytes(b"other")
-    replacement.replace(source)
-    for inputs in (worker, pipeline.WorkerInputs(expected)):
-        with pytest.raises(ValueError, match="HISTORICAL_INPUT_HASH_MISMATCH"):
-            inputs.prepare("1", source, 4, selected=True)
-
-
-def test_unchanged_worker_input_does_not_authorise_modified_plan(tmp_path):
-    from neutrinomass.database.pipeline import WorkerInputs, digest_file
-
-    source = tmp_path / "input.dat"
-    source.write_bytes(b"")
-    inputs = WorkerInputs({"1": digest_file(source)})
-    folder = tmp_path / "worker"
-    options = dict(inputs=inputs, stage="generation", unit=0, resume=True)
-    run_operator("1", source, folder, {}, **options)
-    (folder / "plan.json").write_text("{}")
+    options = dict(inputs=worker, stage="generation", unit=0, resume=True)
+    run_operator("1", None, tmp_path, {}, **options)
+    (tmp_path/"plan.json").write_text("{}")
     with pytest.raises(ValueError, match="Incompatible operator execution plan"):
-        run_operator("1", source, folder, {}, **options)
+        run_operator("1", None, tmp_path, {}, **options)
+
+
+def test_archive_is_only_required_by_comparison(tmp_path, monkeypatch):
+    from neutrinomass.database import pipeline, rebuild
+
+    root = tmp_path/"run"
+    missing = tmp_path/"missing.dat"
+    source = Path(__file__).resolve().parents[2]/"tests/fixtures/historical/op_1.dat"
+    expected = pipeline.digest_file(source)
+    options = dict(resume=True, inputs=pipeline.WorkerInputs(), assignment_size=2)
+    with pytest.raises(BudgetExpired):
+        run_operator("1", None, root, {}, stage="generation", budget=WorkBudget(fault_after=1), **options)
+    for stage in ("generation", "decoded", "local-reduction", "structural", "amplitudes", "global-lagrangians"):
+        result = run_operator("1", missing, root, {}, stage=stage, expected_historical_sha256="wrong", **options)
+        assert result["complete"]
+    saved = {p: p.read_bytes() for p in [root/"plan.json", *root.rglob("checkpoint.json")]}
+    assert all("historical_sha256" not in json.loads(data)["contract"] for data in saved.values())
+
+    def unexpected_generation(*args, **kwargs):
+        pytest.fail("A comparison re-entered the completion generator")
+    monkeypatch.setattr(rebuild, "completion_stream", unexpected_generation)
+    with pytest.raises(ValueError, match="requires an archive"):
+        run_operator("1", None, root, {}, **options)
+    with pytest.raises(FileNotFoundError):
+        run_operator("1", missing, root, {}, **options)
+    with pytest.raises(ValueError, match="HISTORICAL_INPUT_HASH_MISMATCH"):
+        run_operator("1", source, root, {}, expected_historical_sha256="wrong", **options)
+    assert not (root/"historical").exists()
+    assert not (root/"report.json").exists()
+
+    first = run_operator("1", source, root, {}, expected_historical_sha256=expected, **options)
+    published = (root/"report.json").read_bytes()
+    assert first["historical"]["reproduced"] == 3
+    for stage in ("historical", "historical-reduction", "coverage", "publication"):
+        assert json.loads((root/stage/"checkpoint.json").read_text())["contract"]["historical_sha256"] == expected
+    other = tmp_path/"other.dat"
+    other.write_bytes(source.read_bytes()+b"\n")
+    with pytest.raises(ValueError, match="HISTORICAL_INPUT_HASH_MISMATCH"):
+        run_operator("1", other, root, {}, expected_historical_sha256=expected, **options)
+    with pytest.raises(ValueError, match="Incompatible checkpoint contract"):
+        run_operator("1", other, root, {}, **options)
+    alternate = tmp_path/"comparison"
+    second = run_operator("1", other, root, {}, comparison_dir=alternate, **options)
+    assert second["historical"]["artifact"]["sha256"] == pipeline.digest_file(other)
+    assert second["completion_digests"] == first["completion_digests"]
+    assert second["historical"]["reproduced"] == first["historical"]["reproduced"]
+    assert json.loads((alternate/"report.json").read_text()) == second
+    assert (root/"report.json").read_bytes() == published
+    assert all(p.read_bytes() == data for p, data in saved.items())
+
+
+def test_archive_replaced_during_verification_is_rejected(tmp_path, monkeypatch):
+    from neutrinomass.database import stages
+    from neutrinomass.database.checkpoints import digest_file
+
+    path = tmp_path/"op_1.dat"
+    path.write_bytes(b"first")
+    expected = digest_file(path)
+    original = stages.input_contract
+    def replace_after_hash(paths):
+        actual = original(paths)
+        replacement = tmp_path/"other"
+        replacement.write_bytes(b"other")
+        replacement.replace(path)
+        return actual
+    monkeypatch.setattr(stages, "input_contract", replace_after_hash)
+    with pytest.raises(ValueError, match="HISTORICAL_INPUT_HASH_MISMATCH"):
+        stages.normalize_historical("1", path, tmp_path/"historical", {}, expected_sha256=expected)
+    assert not (tmp_path/"historical").exists()

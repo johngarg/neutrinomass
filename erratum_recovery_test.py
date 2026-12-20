@@ -12,14 +12,16 @@ def test_recovered_generation_substitution_preserves_the_complete_scientific_res
     contract=dict(hash_seed="0",test="real-recovery-workflow")
     original=tmp_path/"original"
     run_operator("1",historical/"op_1.dat",original,contract,assignment_size=2)
+    generation_config=dict(assignment_size=2,recovery_operator="1")
     with pytest.raises(BudgetExpired):
-        generation_replica(config,original,tmp_path/"generation",0,WorkBudget(fault_after=1),contract)
-    recovered=generation_replica(config,original,tmp_path/"generation",0,WorkBudget(),contract)
+        generation_replica(generation_config,original,tmp_path/"generation",0,WorkBudget(fault_after=1),contract)
+    recovered=generation_replica(generation_config,original,tmp_path/"generation",0,WorkBudget(),contract)
     assert recovered["ordered_exact_agreement"]
-    stage_contract=dict(contract,operator="1",historical_sha256=digest_file(historical/"op_1.dat"))
+    stage_contract=dict(contract,operator="1")
+    comparison_contract=dict(stage_contract,historical_sha256=digest_file(historical/"op_1.dat"))
     with pytest.raises(BudgetExpired):
-        coverage_replica(original,tmp_path/"coverage",0,WorkBudget(fault_after=1),stage_contract)
-    covered=coverage_replica(original,tmp_path/"coverage",0,WorkBudget(),stage_contract)
+        coverage_replica(original,tmp_path/"coverage",0,WorkBudget(fault_after=1),comparison_contract)
+    covered=coverage_replica(original,tmp_path/"coverage",0,WorkBudget(),comparison_contract)
     assert covered["exact_output_agreement"]
     with pytest.raises(BudgetExpired):
         reduction_replica(original,tmp_path/"reduction",WorkBudget(fault_after=1),stage_contract)

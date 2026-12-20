@@ -42,12 +42,37 @@ one-loop counterparts missed by the literal v10 lookup.
 
 ## Generation performance
 
-The staged worker reuses the most recent verified historical input across
-consecutive claims. A fresh worker, changed file identity or finalisation
-requires another SHA-256 check against the configured historical manifest.
-Each invocation still verifies the persisted plan and checkpoint contracts.
-Only regular plans with one colour structure are reused. Other plans can
-allocate new indices during construction.
+The worker can generate and check completions without the historical
+database. It remembers the last generation plan for regular operators
+with one colour structure. Other plans can allocate new indices, so the
+worker rebuilds them. Every batch still checks the saved plan and its
+checkpoints.
+
+For example, the first command below runs all the physics for operator 1
+without opening an archive. The second compares the saved results with
+the original database and writes a report. Run both with the same code
+and environment.
+
+```bash
+python census_operator.py 1 run/1 --stage global-lagrangians
+python census_operator.py 1 historical/op_1.dat run/1 --resume
+```
+
+The comparison computes the archive checksum before reading any records.
+Queue workers check it against the campaign manifest. For a standalone
+comparison, pass `--historical-sha256` to check against a known checksum.
+Without that option, the first comparison records the checksum and later
+resumes require the same contents. Use only a trusted archive.
+
+To compare a second archive without overwriting the first report, use
+`python census_operator.py 1 other/op_1.dat run/1 --resume --comparison-dir other-report/1`.
+The comparison reads the saved physics results from `run/1`. Keep that
+directory alongside the new report. Old plans that included the archive
+checksum still require certified reuse before switching producers.
+
+The campaign also checks each archive against both seed reports and
+the published baseline when comparing model lists. The final summary
+checks those saved checksums without reopening the archives.
 
 An unpruned regular range selects assignments before copying and labelling
 graphs. Canonical enumeration needs the earlier assignments to decide which
@@ -80,13 +105,15 @@ of any reused stages.
 
 `census_operator.py` retains whole-operator invocation and uses the same
 staged implementation for generation, decoded validation, local/structural
-reduction, amplitudes, historical normalization/reduction, coverage and
-packaging. The persistent plan records stable topology/assignment ranges.
+reduction, amplitudes, global interaction matching, historical normalization
+and reduction, coverage and packaging. The saved plan records the diagram
+topologies and the field assignments for each batch.
 Use `--unit N` for generation units and `--stage-unit N` for amplitude or
 coverage shards; `--topology`, `--producer`, `--placement`, `--colour` and
 aligned assignment bounds can select generation ranges explicitly.
 
-Inside a one-CPU `sapphire` Slurm allocation under `punim0011`, for example:
+The frozen November checkout still takes the archive argument. This example
+uses one CPU in a `sapphire` Slurm allocation under `punim0011`.
 
 ```bash
 module purge

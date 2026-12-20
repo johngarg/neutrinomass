@@ -18,7 +18,7 @@ def fresh_candidate(root,operator,seed,acceptance,source_commit,historical_hash)
     if report_ref not in acceptance['evidence']:raise ValueError('PREPARATION_FRESH_REPORT_NOT_ACCEPTED')
     report=json.loads((root/'report.json').read_text());plan_ref=report['stage_manifest']['plan'];plan=json.loads(verified(plan_ref).read_text())
     if (report['operator']!=operator or report['hash_seed']!=str(seed) or report['source_commit']!=source_commit or
-        Path(plan_ref['path']).resolve()!=root/'plan.json' or plan['contract']['historical_sha256']!=historical_hash):
+        Path(plan_ref['path']).resolve()!=root/'plan.json' or report['historical']['artifact']['sha256']!=historical_hash):
         raise ValueError('PREPARATION_FRESH_IDENTITY_CHANGED')
     stages={}
     for path in sorted(root.rglob('checkpoint.json')):
@@ -27,6 +27,8 @@ def fresh_candidate(root,operator,seed,acceptance,source_commit,historical_hash)
         state=json.loads(path.read_text())
         if not state['complete'] or any(state['contract'].get(k)!=v for k,v in plan['contract'].items()):
             raise ValueError('PREPARATION_FRESH_STAGE_INCOMPLETE')
+        if Path(relative).parts[0] in {'historical','historical-reduction','coverage'} and state['contract'].get('historical_sha256')!=historical_hash:
+            raise ValueError('PREPARATION_HISTORICAL_INPUT_CHANGED')
         stages[relative]=ref(path)
     return dict(root=str(root),operator=operator,seed=seed,plan=plan_ref,stages=stages,reason='UNAFFECTED_ALGORITHM')
 
@@ -50,9 +52,15 @@ def prepare_campaign(spec,budget):
         if not retain:continue
         key=(seed,op)
         if key in selected:raise ValueError('PREPARATION_DUPLICATE_OPERATOR')
-        plan=json.loads(verified(item['plan']).read_text())
-        if plan['contract']['historical_sha256']!=fresh['historical_hashes'][op]:raise ValueError('PREPARATION_HISTORICAL_INPUT_CHANGED')
-        selected[key]=item
+        # A change of comparison data cannot invalidate approved physics work.
+        stages={}
+        for relative,reference in item['stages'].items():
+            if Path(relative).parts[0] in {'historical','historical-reduction','coverage'}:
+                state=json.loads(verified(reference).read_text())
+                if state['contract'].get('historical_sha256')!=fresh['historical_hashes'][op]:
+                    continue
+            stages[relative]=reference
+        selected[key]=dict(item,stages=stages)
     for seed in (0,1):
         if (seed,'71p') not in selected:raise ValueError('PREPARATION_PILOT_AUDIT_MISSING')
         for op in ('1','D3','D5b','D20'):
